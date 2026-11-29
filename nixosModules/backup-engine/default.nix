@@ -225,16 +225,16 @@ let
     lib.optional hasSecure "secure"
     ++ lib.optionals hasBulk (map (d: "bulk-${d}") (lib.attrNames bulkDests));
 
-  # Dead-man's switch: pings <baseUrl>/<key>/<host>-backup-<job> on success,
-  # .../fail from the OnFailure unit. A failed ping never fails the backup;
-  # the external service alerts on the missing ping.
+  # Dead-man's switch: every job pings one check, <baseUrl>/<key>/<host>-backup,
+  # on success and .../fail from the OnFailure unit; the body names the job for
+  # the check's log. A failed ping never fails the backup.
   hb = cfg.heartbeat;
   heartbeat = pkgs.writeShellScript "backup-heartbeat" ''
     set -u
     key=$(${pkgs.coreutils}/bin/tr -d '[:space:]' < ${esc (toString hb.pingKeyFile)} 2>/dev/null) || exit 0
     [ -n "$key" ] || exit 0
-    url="${hb.baseUrl}/$key/${host}-backup-$1''${2:+/$2}"
-    ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 -o /dev/null "$url" \
+    url="${hb.baseUrl}/$key/${host}-backup''${2:+/$2}"
+    ${pkgs.curl}/bin/curl -fsS -m 10 --retry 3 -o /dev/null --data-raw "$1" "$url" \
       || echo "WARN: heartbeat ping for $1''${2:+ ($2)} failed" >&2
   '';
   hbPing = job: lib.optionalString (hb.pingKeyFile != null) "${heartbeat} ${job}";
@@ -412,9 +412,10 @@ in
         default = null;
         description = ''
           File holding a healthchecks.io-style project ping key. When set,
-          every job pings <baseUrl>/<key>/<host>-backup-<job> on success and
-          …/fail on failure — an external dead-man's switch that still
-          alerts when the host itself (and its local notify path) is dead.
+          every job pings <baseUrl>/<key>/<host>-backup on success and
+          …/fail on failure, with the job name as the body — an external
+          dead-man's switch that still alerts when the host itself (and its
+          local notify path) is dead.
         '';
       };
       baseUrl = mkOption {
@@ -426,7 +427,7 @@ in
     jobs = mkOption {
       type = types.listOf types.str;
       readOnly = true;
-      description = "Backup jobs this host runs (secure, bulk-<dest>) — for external check provisioning; slugs are <hostName>-backup-<job>.";
+      description = "Backup jobs this host runs (secure, bulk-<dest>) — for external check provisioning; all of them ping the one check <hostName>-backup.";
     };
 
     freshness = {
