@@ -232,13 +232,16 @@ let
   hb = cfg.heartbeat;
   heartbeat = pkgs.writeShellScript "backup-heartbeat" ''
     set -u
-    failed=${stateDir}/$1.hb-failed
+    # Jobs share the 03:15 schedule: serialize marker check and ping.
+    exec 9>${stateDir}/.heartbeat.lock
+    ${pkgs.util-linux}/bin/flock 9
     if [ "''${2:-}" = fail ]; then
-      ${pkgs.coreutils}/bin/touch "$failed"
+      ${pkgs.coreutils}/bin/touch "${stateDir}/$1.hb-failed"
     else
-      ${pkgs.coreutils}/bin/rm -f "$failed"
-      for f in ${stateDir}/*.hb-failed; do
-        [ -e "$f" ] && { echo "heartbeat: $(basename "$f" .hb-failed) still failed, no success ping" >&2; exit 0; }
+      ${pkgs.coreutils}/bin/rm -f "${stateDir}/$1.hb-failed"
+      # Only jobs this host still runs: a removed job's marker never clears.
+      for j in ${lib.concatStringsSep " " jobs}; do
+        [ -e "${stateDir}/$j.hb-failed" ] && { echo "heartbeat: $j still failed, no success ping" >&2; exit 0; }
       done
     fi
     key=$(${pkgs.coreutils}/bin/tr -d '[:space:]' < ${esc (toString hb.pingKeyFile)} 2>/dev/null) || exit 0
