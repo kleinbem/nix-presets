@@ -27,11 +27,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795863891,
-        "narHash": "sha256-xzMZ7BSZKIdiklfFNEWFsYbR/7q/XnwggUN4jJDUq1g=",
+        "lastModified": 1795950715,
+        "narHash": "sha256-hxi8eJMMff85iyFHUYoEq9JPabiAtlBhByb5lVdKPPQ=",
         "owner": "kleinbem-dev",
         "repo": "coderabbit-steward",
-        "rev": "0aa1d60b14146c8f8e8bbd8474dc6b0ca8336694",
+        "rev": "05686d2eea81d775a4f4734126bc49aa845f4cde",
         "type": "github"
       },
       "original": {
@@ -994,11 +994,11 @@
         "nixpkgs-stable": "nixpkgs-stable_3"
       },
       "locked": {
-        "lastModified": 1795863411,
-        "narHash": "sha256-x0xO9yVsOqsZfPiup1OtQ14wwhnviCpG6QcABvYYOfA=",
+        "lastModified": 1795950245,
+        "narHash": "sha256-NRU0gUIFNbX+V5QQZcT92UImtbmjr8iEBx9efgYLZFc=",
         "owner": "kleinbem-dev",
         "repo": "nix-detour",
-        "rev": "158964d53844db599e451b8d3bb3334026e6a8f4",
+        "rev": "7a85c45c3a1d6b39db4aaae35272a6504ac027ef",
         "type": "github"
       },
       "original": {
@@ -1108,11 +1108,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795863729,
-        "narHash": "sha256-BALb0m8WhPLpwK7e25cT0p2EPI2b1DUqN4iSp1x16mc=",
+        "lastModified": 1795950567,
+        "narHash": "sha256-29o+FOzN4K6qOjoJ98lbNzQl4E35QDGiKMbJClJxKA8=",
         "owner": "kleinbem-dev",
         "repo": "nix-gantry",
-        "rev": "b4b208bccb14e1c40ef55152bf46dc3dab891ab5",
+        "rev": "fec8d5ff3a17d53317c3b4212f2369db7c973a01",
         "type": "github"
       },
       "original": {
@@ -1129,11 +1129,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795863729,
-        "narHash": "sha256-BALb0m8WhPLpwK7e25cT0p2EPI2b1DUqN4iSp1x16mc=",
+        "lastModified": 1795950567,
+        "narHash": "sha256-29o+FOzN4K6qOjoJ98lbNzQl4E35QDGiKMbJClJxKA8=",
         "owner": "kleinbem-dev",
         "repo": "nix-gantry",
-        "rev": "b4b208bccb14e1c40ef55152bf46dc3dab891ab5",
+        "rev": "fec8d5ff3a17d53317c3b4212f2369db7c973a01",
         "type": "github"
       },
       "original": {
@@ -1234,11 +1234,11 @@
         "treefmt-nix": "treefmt-nix_5"
       },
       "locked": {
-        "lastModified": 1795948283,
-        "narHash": "sha256-U8RIPwzRZcRoZnjrWiDUrXjl5Y5iEcy9pIi+m+xfZjQ=",
+        "lastModified": 1796039005,
+        "narHash": "sha256-NvZ8Ih/Mhs3+sxgwU4RCdwOEBLBbuvRtx4rbd0KqHuo=",
         "owner": "kleinbem",
         "repo": "nix-packages",
-        "rev": "e7ab14a48c07a494cec9cbd8fab671ea93245dee",
+        "rev": "497a71af536a0ffa34c9e9c9adae4fbda785858d",
         "type": "github"
       },
       "original": {
@@ -1270,11 +1270,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795934656,
-        "narHash": "sha256-xxa/oSXww8N4VjuP5q9Ua1wE1i+8qtbxcCwePlGyVB4=",
+        "lastModified": 1796023375,
+        "narHash": "sha256-CUX4GPVZY9+mthzh8zTDwh4KWMYNCa5QZF/E0zzyxls=",
         "owner": "nix-community",
         "repo": "nix-vscode-extensions",
-        "rev": "85a5f501d206e83e386fbd31cdcd7629173ee078",
+        "rev": "8689236c7e2da35d2fa4d69cc5db50220f745477",
         "type": "github"
       },
       "original": {
@@ -1634,11 +1634,11 @@
     },
     "nixpkgs-stable_3": {
       "locked": {
-        "lastModified": 1795502373,
-        "narHash": "sha256-CiSQ3/bsP5gXG2SQzOgwhqwl9MkBRhQQqJd3YmpaYL4=",
+        "lastModified": 1795745122,
+        "narHash": "sha256-Gja9/QSid9d+cZFxkfouWo1V75Sm04sSFXQ9ZpwERXs=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "5b31ff946309736077f0c4ee23bb85d0a0a1c181",
+        "rev": "2ced669bc364aaadc953d5891c0d3edb6f521a00",
         "type": "github"
       },
       "original": {
@@ -1720,11 +1720,11 @@
     },
     "nixpkgs_5": {
       "locked": {
-        "lastModified": 1795761588,
-        "narHash": "sha256-lyvlcjA/bJySrgwKiEoIYFNkDJM6aOck6/9gGRm9He4=",
+        "lastModified": 1795911899,
+        "narHash": "sha256-OKvZpNQnLc24N/vuklyiHDYmFT4ZQRb5b3Rovh1/Hkg=",
         "owner": "NixOS",
         "repo": "nixpkgs",
-        "rev": "78cc855faf4382e44b781c23bf9f456b924ef0e2",
+        "rev": "e713fda5ec9fad59317d86214b1ee646a11896ea",
         "type": "github"
       },
       "original": {
