@@ -68,7 +68,7 @@ pkgs.testers.runNixOSTest {
         '';
       };
 
-      # Fake healthchecks endpoint: logs every request path, answers 200.
+      # Fake healthchecks endpoint: logs "<path> <body>" per request, answers 200.
       systemd.services.fake-hc = {
         wantedBy = [ "multi-user.target" ];
         script = ''
@@ -76,8 +76,10 @@ pkgs.testers.runNixOSTest {
           import http.server
           class H(http.server.BaseHTTPRequestHandler):
               def do_GET(self):
+                  n = int(self.headers.get("Content-Length") or 0)
+                  body = self.rfile.read(n).decode() if n else ""
                   with open("/var/log/hc-pings", "a") as f:
-                      f.write(self.path + "\n")
+                      f.write(f"{self.path} {body}\n")
                   self.send_response(200); self.end_headers()
               do_POST = do_GET
               def log_message(self, *a): pass
@@ -229,11 +231,20 @@ pkgs.testers.runNixOSTest {
 
     with subtest("external heartbeat pings"):
         # success pings (trailing newline in the key file must be stripped)
-        machine.succeed("grep -x /test-ping-key/machine-backup-secure /var/log/hc-pings")
-        machine.succeed("grep -x /test-ping-key/machine-backup-bulk-primary /var/log/hc-pings")
+        machine.succeed("grep -x '/test-ping-key/machine-backup secure' /var/log/hc-pings")
+        machine.succeed("grep -x '/test-ping-key/machine-backup bulk-primary' /var/log/hc-pings")
         # failure → /fail from the OnFailure unit; never a success ping
-        machine.wait_until_succeeds("grep -x /test-ping-key/machine-backup-bulk-flaky/fail /var/log/hc-pings")
-        machine.fail("grep -x /test-ping-key/machine-backup-bulk-flaky /var/log/hc-pings")
+        machine.wait_until_succeeds("grep -x '/test-ping-key/machine-backup/fail bulk-flaky' /var/log/hc-pings")
+        machine.fail("grep -x '/test-ping-key/machine-backup bulk-flaky' /var/log/hc-pings")
+        # one shared check: another job's success doesn't report recovery while bulk-flaky is failed
+        # (secure, not bulk-primary: later subtests count restic snapshots)
+        ok = "grep -c -x '/test-ping-key/machine-backup secure' /var/log/hc-pings"
+        n = machine.succeed(ok).strip()
+        machine.succeed("systemctl start backup-secure.service")
+        machine.succeed(f"test $({ok}) = {n}")
+        machine.succeed("rm /var/lib/backup/bulk-flaky.hb-failed")
+        machine.succeed("systemctl start backup-secure.service")
+        machine.succeed(f"test $({ok}) = {int(n) + 1}")
 
     with subtest("a failed dump or missing path leaves the other items in the bundle"):
         machine.succeed("rm -r /var/lib/backup/secure.last-success /srv/extra && sleep 1 && touch /run/break-dumps")
@@ -245,7 +256,7 @@ pkgs.testers.runNixOSTest {
         machine.fail("test -e /restore2/srv/extra")
         machine.succeed("grep secret-file /restore2/srv/app/keep.pem")
         machine.fail("test -e /var/lib/backup/secure.last-success")
-        machine.wait_until_succeeds("grep -x /test-ping-key/machine-backup-secure/fail /var/log/hc-pings")
+        machine.wait_until_succeeds("grep -x '/test-ping-key/machine-backup/fail secure' /var/log/hc-pings")
 
     with subtest("bulk tier: a failed dump still backs up the rest, then fails the job"):
         machine.succeed("rm /var/lib/backup/bulk-primary.last-success")
