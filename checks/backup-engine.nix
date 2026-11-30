@@ -237,12 +237,13 @@ pkgs.testers.runNixOSTest {
         machine.wait_until_succeeds("grep -x '/test-ping-key/machine-backup/fail bulk-flaky' /var/log/hc-pings")
         machine.fail("grep -x '/test-ping-key/machine-backup bulk-flaky' /var/log/hc-pings")
         # one shared check: another job's success doesn't report recovery while bulk-flaky is failed
-        ok = "grep -c -x '/test-ping-key/machine-backup bulk-primary' /var/log/hc-pings"
+        # (secure, not bulk-primary: later subtests count restic snapshots)
+        ok = "grep -c -x '/test-ping-key/machine-backup secure' /var/log/hc-pings"
         n = machine.succeed(ok).strip()
-        machine.succeed("systemctl start restic-backups-bulk-primary.service")
+        machine.succeed("systemctl start backup-secure.service")
         machine.succeed(f"test $({ok}) = {n}")
         machine.succeed("rm /var/lib/backup/bulk-flaky.hb-failed")
-        machine.succeed("systemctl start restic-backups-bulk-primary.service")
+        machine.succeed("systemctl start backup-secure.service")
         machine.succeed(f"test $({ok}) = {int(n) + 1}")
 
     with subtest("a failed dump or missing path leaves the other items in the bundle"):
