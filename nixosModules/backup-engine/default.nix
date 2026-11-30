@@ -227,10 +227,20 @@ let
 
   # Dead-man's switch: every job pings one check, <baseUrl>/<key>/<host>-backup,
   # on success and .../fail from the OnFailure unit; the body names the job for
-  # the check's log. A failed ping never fails the backup.
+  # the check's log. A success while another job is still failed sends nothing,
+  # so one job can't report the host recovered. A failed ping never fails the backup.
   hb = cfg.heartbeat;
   heartbeat = pkgs.writeShellScript "backup-heartbeat" ''
     set -u
+    failed=${stateDir}/$1.hb-failed
+    if [ "''${2:-}" = fail ]; then
+      ${pkgs.coreutils}/bin/touch "$failed"
+    else
+      ${pkgs.coreutils}/bin/rm -f "$failed"
+      for f in ${stateDir}/*.hb-failed; do
+        [ -e "$f" ] && { echo "heartbeat: $(basename "$f" .hb-failed) still failed, no success ping" >&2; exit 0; }
+      done
+    fi
     key=$(${pkgs.coreutils}/bin/tr -d '[:space:]' < ${esc (toString hb.pingKeyFile)} 2>/dev/null) || exit 0
     [ -n "$key" ] || exit 0
     url="${hb.baseUrl}/$key/${host}-backup''${2:+/$2}"

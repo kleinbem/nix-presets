@@ -236,6 +236,14 @@ pkgs.testers.runNixOSTest {
         # failure → /fail from the OnFailure unit; never a success ping
         machine.wait_until_succeeds("grep -x '/test-ping-key/machine-backup/fail bulk-flaky' /var/log/hc-pings")
         machine.fail("grep -x '/test-ping-key/machine-backup bulk-flaky' /var/log/hc-pings")
+        # one shared check: another job's success doesn't report recovery while bulk-flaky is failed
+        ok = "grep -c -x '/test-ping-key/machine-backup bulk-primary' /var/log/hc-pings"
+        n = machine.succeed(ok).strip()
+        machine.succeed("systemctl start restic-backups-bulk-primary.service")
+        machine.succeed(f"test $({ok}) = {n}")
+        machine.succeed("rm /var/lib/backup/bulk-flaky.hb-failed")
+        machine.succeed("systemctl start restic-backups-bulk-primary.service")
+        machine.succeed(f"test $({ok}) = {int(n) + 1}")
 
     with subtest("a failed dump or missing path leaves the other items in the bundle"):
         machine.succeed("rm -r /var/lib/backup/secure.last-success /srv/extra && sleep 1 && touch /run/break-dumps")
