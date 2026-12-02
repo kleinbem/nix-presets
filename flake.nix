@@ -17,14 +17,12 @@
       url = "github:openclaw/nix-openclaw";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    # Hermes Agent (Nous Research, MIT). Its own nixpkgs stays un-followed:
+    # upstream builds and tests against it, and its patchelf 0.19.2 fix patch
+    # fails to apply on nixpkgs-unstable's reverted patchelf 0.15.2
+    # (tracking: NousResearch/hermes-agent#154275, NousResearch/hermes-agent#152542).
     hermes = {
-      # Held at the last rev that builds on our nixpkgs: from df722c88 on,
-      # hermes ships node 26.12.1 prebuilt, and patchelf 0.19.2 leaves it with
-      # overlapping LOAD segments, so it segfaults on start (hermes-tui/web).
-      # upstream: NixOS/patchelf#672 (0.19.3), NixOS/nixpkgs#582116.
-      # Drop once nixpkgs has patchelf >= 0.19.3.
-      url = "github:NousResearch/hermes-agent/81a55437f3f31a9f12a30c53b6c5d49d420898aa";
-      inputs.nixpkgs.follows = "nixpkgs";
+      url = "github:NousResearch/hermes-agent";
     };
     nix-devshells = {
       url = "github:kleinbem/nix-devshells";
