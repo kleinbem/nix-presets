@@ -78,6 +78,9 @@ in
           # this one fixed parent instead.
           paths = [ "/mnt/backup-targets" ];
 
+          # Honour CACHEDIR.TAG (written automatically by Cargo and many cache dirs).
+          extraBackupArgs = [ "--exclude-caches" ];
+
           exclude = [
             # Cache & Temporary
             "**/.cache"
@@ -89,12 +92,34 @@ in
             "**/OneDrive"
             "**/Cloud"
 
-            # Development
+            # Development & Re-downloadable Toolchains / Registries
             "**/node_modules"
             "**/target"
             "**/result"
             "**/__pycache__"
             "**/.venv"
+            "**/.cargo"
+            "**/.rustup"
+            "**/.gradle"
+            "**/.bun"
+            "**/.yarn"
+            "**/.dotnet"
+            "**/go/pkg"
+            "**/.local/share/containers"
+            "**/.local/share/pnpm"
+            "**/.local/share/uv"
+            "**/.local/share/waydroid"
+            "**/.local/share/flatpak"
+            "**/Develop/github.com/NixOS"
+
+            # Ephemeral Browser / Electron Caches
+            "**/.gemini/antigravity-browser-profile"
+            "**/Cache"
+            "**/Code Cache"
+            "**/GPUCache"
+            "**/DawnGraphiteCache"
+            "**/DawnWebGPUCache"
+            "**/Service Worker/CacheStorage"
 
             # Large files handled elsewhere
             "**/*.qcow2"
