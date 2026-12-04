@@ -370,7 +370,7 @@ in
                     # so impermanence bind mounts don't fan out duplicate alerts
                     # (and impermanence's tmpfs `/` doesn't hide full `/home` or `/nix`).
                     - alert: HighDiskUsage
-                      expr: 'min by (instance, device) ((node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|devtmpfs|squashfs|fuse\\..*|autofs|nsfs|tracefs|proc|sysfs|cgroup.*|efivarfs|iso9660|erofs|overlay",mountpoint!~"/boot.*",device!=""} / (node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|devtmpfs|squashfs|fuse\\..*|autofs|nsfs|tracefs|proc|sysfs|cgroup.*|efivarfs|iso9660|erofs|overlay",mountpoint!~"/boot.*",device!=""} > 0)) and on (instance, device, mountpoint) node_filesystem_readonly == 0) * 100 < 15'
+                      expr: 'min by (instance, device) ((node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|devtmpfs|squashfs|fuse\\..*|autofs|nsfs|tracefs|proc|sysfs|cgroup.*|efivarfs|iso9660|erofs|overlay",mountpoint!~"/boot.*",device!=""} / (node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|devtmpfs|squashfs|fuse\\..*|autofs|nsfs|tracefs|proc|sysfs|cgroup.*|efivarfs|iso9660|erofs|overlay",mountpoint!~"/boot.*",device!=""} > 0)) unless on (instance, device, mountpoint) node_filesystem_readonly == 1) * 100 < 15'
                       for: 5m
                       labels:
                         severity: warning
@@ -378,7 +378,7 @@ in
                         summary: "High disk usage on {{ $labels.instance }} ({{ $labels.device }})"
                         description: "Available space on {{ $labels.device }} ({{ $labels.instance }}) is {{ printf \"%.1f\" $value }}% (< 15%) for more than 5 minutes."
                     - alert: CriticalDiskUsage
-                      expr: 'min by (instance, device) ((node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|devtmpfs|squashfs|fuse\\..*|autofs|nsfs|tracefs|proc|sysfs|cgroup.*|efivarfs|iso9660|erofs|overlay",mountpoint!~"/boot.*",device!=""} / (node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|devtmpfs|squashfs|fuse\\..*|autofs|nsfs|tracefs|proc|sysfs|cgroup.*|efivarfs|iso9660|erofs|overlay",mountpoint!~"/boot.*",device!=""} > 0)) and on (instance, device, mountpoint) node_filesystem_readonly == 0) * 100 < 7'
+                      expr: 'min by (instance, device) ((node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|devtmpfs|squashfs|fuse\\..*|autofs|nsfs|tracefs|proc|sysfs|cgroup.*|efivarfs|iso9660|erofs|overlay",mountpoint!~"/boot.*",device!=""} / (node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|devtmpfs|squashfs|fuse\\..*|autofs|nsfs|tracefs|proc|sysfs|cgroup.*|efivarfs|iso9660|erofs|overlay",mountpoint!~"/boot.*",device!=""} > 0)) unless on (instance, device, mountpoint) node_filesystem_readonly == 1) * 100 < 7'
                       for: 2m
                       labels:
                         severity: critical
