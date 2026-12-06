@@ -81,6 +81,15 @@
         add_newline = true;
         # 100ms ran out on busy boots (load ~60) and printed scan warnings.
         scan_timeout = 500;
+        # Line 1: machine, path, VCS, env/devshell. Line 2: timestamp, duration, exit code, prompt.
+        format = "$username$hostname$directory$git_branch$git_status\${custom.jj}$direnv\${custom.specialisation}\${custom.devshell}$nix_shell$sudo$line_break$jobs$time$cmd_duration$status$character";
+        hostname = {
+          ssh_only = false;
+          format = "[$hostname]($style) ";
+        };
+        gcloud = {
+          disabled = true;
+        };
         character = {
           success_symbol = "[➜](bold cyan)";
           error_symbol = "[✗](bold red)";
@@ -102,6 +111,13 @@
           disabled = true;
         };
         custom = {
+          jj = {
+            description = "Show active jj change ID and bookmarks";
+            command = "jj --ignore-working-copy --no-pager log -r @ --no-graph -T 'change_id.shortest(8) ++ if(bookmarks, \" (\" ++ bookmarks.join(\", \") ++ \")\") ++ if(empty, \"\", \"*\") ++ if(conflict, \" [conflict]\")'";
+            when = "command -v jj >/dev/null && jj --ignore-working-copy root >/dev/null 2>&1";
+            format = "jj:[$output]($style) ";
+            style = "bold magenta";
+          };
           specialisation = {
             description = "Show active NixOS specialisation";
             command = "cat /etc/specialisation";
@@ -124,7 +140,7 @@
         };
         time = {
           disabled = false;
-          time_format = "%F %T";
+          time_format = "%F %T %Z";
           format = "at [$time]($style) ";
         };
         status = {
