@@ -83,7 +83,10 @@
         scan_timeout = 500;
         # Line 1: compact timestamp, host, full path, VCS, env/devshell, duration, exit status.
         # Line 2: prompt character at column 1 so pasted commands never wrap early.
-        format = "$time$username$hostname$directory$git_branch$git_status\${custom.jj}$direnv\${custom.specialisation}\${custom.devshell}$nix_shell$sudo$jobs$cmd_duration$status$line_break$character";
+        format = "$time$username$hostname$directory$git_branch\${custom.git_detached}$git_status\${custom.jj}$direnv\${custom.specialisation}\${custom.devshell}$nix_shell$sudo$jobs$cmd_duration$status$line_break$character";
+        username = {
+          format = "[$user]($style)@";
+        };
         hostname = {
           ssh_only = false;
           format = "[$hostname]($style) ";
@@ -122,6 +125,13 @@
           disabled = true;
         };
         custom = {
+          git_detached = {
+            description = "Show short commit hash on detached HEAD in non-jj Git repos";
+            command = "git rev-parse --short HEAD";
+            when = "git rev-parse --is-inside-work-tree >/dev/null 2>&1 && ! git symbolic-ref -q HEAD >/dev/null 2>&1 && ! jj --ignore-working-copy root >/dev/null 2>&1";
+            format = "[\\($output\\)]($style) ";
+            style = "bold green";
+          };
           jj = {
             description = "Show active jj change ID and bookmarks";
             command = "jj --ignore-working-copy --no-pager log -r @ --no-graph -T 'change_id.shortest(8) ++ if(bookmarks, \" (\" ++ bookmarks.join(\", \") ++ \")\") ++ if(empty, \"\", \"*\") ++ if(conflict, \" [conflict]\")'";
@@ -145,7 +155,7 @@
           };
         };
         cmd_duration = {
-          min_time = 500;
+          min_time = 1000;
           show_milliseconds = false;
           format = "[$duration]($style) ";
         };
