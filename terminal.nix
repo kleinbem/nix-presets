@@ -81,8 +81,9 @@
         add_newline = true;
         # 100ms ran out on busy boots (load ~60) and printed scan warnings.
         scan_timeout = 500;
-        # Line 1: machine, path, VCS, env/devshell. Line 2: timestamp, duration, exit code, prompt.
-        format = "$username$hostname$directory$git_branch$git_status\${custom.jj}$direnv\${custom.specialisation}\${custom.devshell}$nix_shell$sudo$line_break$jobs$time$cmd_duration$status$character";
+        # Line 1: compact timestamp, host, full path, VCS, env/devshell, duration, exit status.
+        # Line 2: prompt character at column 1 so pasted commands never wrap early.
+        format = "$time$username$hostname$directory$git_branch$git_status\${custom.jj}$direnv\${custom.specialisation}\${custom.devshell}$nix_shell$sudo$jobs$cmd_duration$status$line_break$character";
         hostname = {
           ssh_only = false;
           format = "[$hostname]($style) ";
@@ -98,14 +99,24 @@
           truncation_length = 0;
           truncate_to_repo = false;
         };
+        git_branch = {
+          only_attached = true;
+          format = "[$symbol$branch(:$remote_branch)]($style) ";
+        };
         git_status = {
           disabled = false;
           ignore_submodules = true;
         };
         direnv = {
           disabled = false;
-          symbol = "󱄅 ";
+          symbol = "󱄅";
           style = "bold orange";
+          format = "[$symbol$loaded$allowed]($style) ";
+          loaded_msg = "";
+          allowed_msg = "";
+          unloaded_msg = " unloaded";
+          not_allowed_msg = " unallowed";
+          denied_msg = " denied";
         };
         nix_shell = {
           disabled = true;
@@ -122,26 +133,26 @@
             description = "Show active NixOS specialisation";
             command = "cat /etc/specialisation";
             when = "test -f /etc/specialisation && test \"$(cat /etc/specialisation)\" != \"base\"";
-            format = "in [󱄅 $output]($style) ";
+            format = "[󱄅 $output]($style) ";
             style = "bold yellow";
           };
           devshell = {
             description = "Show active isolated devshell";
             command = "echo -n $STARSHIP_SHELL_SYMBOL$DEV_SHELL_NAME";
             when = "test -n \"$DEV_SHELL_NAME\"";
-            format = "via [$output]($style) ";
+            format = "[$output]($style) ";
             style = "bold blue";
           };
         };
         cmd_duration = {
           min_time = 500;
-          show_milliseconds = true;
-          format = "took [$duration]($style) ";
+          show_milliseconds = false;
+          format = "[$duration]($style) ";
         };
         time = {
           disabled = false;
-          time_format = "%F %T %Z";
-          format = "at [$time]($style) ";
+          time_format = "%m-%d %T %Z";
+          format = "[$time]($style) ";
         };
         status = {
           disabled = false;
