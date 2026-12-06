@@ -119,7 +119,16 @@
         };
         cmd_duration = {
           min_time = 500;
+          show_milliseconds = true;
           format = "took [$duration]($style) ";
+        };
+        time = {
+          disabled = false;
+          time_format = "%F %T";
+          format = "at [$time]($style) ";
+        };
+        status = {
+          disabled = false;
         };
       };
     };
