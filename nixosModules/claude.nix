@@ -30,9 +30,14 @@ let
           # 1. Bypass coldStart eviction check in Google OAuth callback (matches across variable name rotations)
           sed -i -E 's/!\(([a-zA-Z0-9_$]+)!=null&&!i&&([a-zA-Z0-9_$]+)\(\1\.getURL\(\)\)\)/!(\1!=null\&\&\2(\1.getURL()))/g' "$mainChunk"
 
-          # 2. Allow root and empty pathname in subscriber surface set alongside /login and /gift/redeem
-          substituteInPlace "$mainChunk" \
-            --replace-fail 'new Set(["/login","/gift/redeem"])' 'new Set(["/login","/gift/redeem","/",""])'
+          # 2. Allow root and empty pathname in subscriber surface set alongside /login (and /gift/redeem in older versions)
+          if grep -qF 'new Set(["/login","/gift/redeem"])' "$mainChunk"; then
+            substituteInPlace "$mainChunk" \
+              --replace-fail 'new Set(["/login","/gift/redeem"])' 'new Set(["/login","/gift/redeem","/",""])'
+          else
+            substituteInPlace "$mainChunk" \
+              --replace-fail 'new Set(["/login"])' 'new Set(["/login","/",""])'
+          fi
 
           # 3. Patch race-prone WeakSet check in EU() if present in this upstream version
           substituteInPlace "$mainChunk" \
