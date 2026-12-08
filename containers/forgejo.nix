@@ -16,6 +16,8 @@ let
 
   hasAdmin = cfg.admin.passwordFile != null;
   hasOidc = cfg.oidc.enable;
+  mirrorCfg = cfg.mirrors.github;
+  hasMirrors = mirrorCfg.owners != [ ];
 
   # Fixed paths the secret files are bind-mounted to inside the container.
   adminPasswordPath = "/run/secrets/forgejo-admin-password";
@@ -63,6 +65,45 @@ in
       description = "Forgejo Actions. Runners are registered separately (forgejo-runner on a host).";
     };
 
+    mirrors.github = {
+      owners = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [ ];
+        example = [ "kleinbem" ];
+        description = ''
+          GitHub users or orgs whose public, non-archived repos are pull-mirrored
+          into a Forgejo org of the same name, as private repos. A daily job adds
+          new ones; Forgejo syncs each on its interval. Needs admin.passwordFile.
+        '';
+      };
+      includeForks = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "Mirror forks too (nixpkgs alone is several GB).";
+      };
+      interval = lib.mkOption {
+        type = lib.types.str;
+        default = "8h";
+        description = "Sync interval for new mirrors (at least the server's 10m minimum).";
+      };
+      apiUrl = lib.mkOption {
+        type = lib.types.str;
+        default = "https://api.github.com";
+        description = "GitHub REST API base. Only tests change it.";
+      };
+      cloneBase = lib.mkOption {
+        type = lib.types.str;
+        default = "https://github.com";
+        description = "Base of the clone URLs (<base>/<owner>/<repo>.git). Only tests change it.";
+      };
+      allowLocalNetworks = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        internal = true;
+        description = "Let migrations clone from private addresses. Only for the VM test.";
+      };
+    };
+
     admin = {
       name = lib.mkOption {
         type = lib.types.str;
@@ -98,6 +139,10 @@ in
           {
             assertion = !hasOidc || cfg.oidc.clientSecretFile != null;
             message = "my.containers.forgejo.oidc.enable needs oidc.clientSecretFile.";
+          }
+          {
+            assertion = !hasMirrors || hasAdmin;
+            message = "my.containers.forgejo.mirrors.github needs admin.passwordFile (the mirror job uses the admin API).";
           }
         ];
       }
@@ -162,6 +207,9 @@ in
                 };
                 actions.ENABLED = cfg.actions.enable;
                 mailer.ENABLED = false;
+              }
+              // lib.optionalAttrs mirrorCfg.allowLocalNetworks {
+                migrations.ALLOW_LOCALNETWORKS = true;
               };
             };
 
@@ -224,6 +272,73 @@ in
                     forgejo admin auth add-oauth "''${args[@]}"
                   fi
                 '';
+            };
+
+            # Adds a pull mirror for every repo of the owners that has none yet.
+            # Existing mirrors are left alone: Forgejo syncs them itself.
+            systemd.services.forgejo-github-mirrors = lib.mkIf hasMirrors {
+              description = "Add Forgejo pull mirrors for new GitHub repos";
+              after = [
+                "forgejo.service"
+                "forgejo-bootstrap.service"
+              ];
+              requires = [ "forgejo.service" ];
+              path = [
+                pkgs.curl
+                pkgs.jq
+              ];
+              serviceConfig = {
+                Type = "oneshot";
+                DynamicUser = true;
+                LoadCredential = "admin-password:${adminPasswordPath}";
+              };
+              script = ''
+                set -euo pipefail
+                api=http://127.0.0.1:${toString cfg.port}/api/v1
+                # Credentials go through curl's stdin config, never argv.
+                fj() {
+                  printf 'user = "%s:%s"\n' ${lib.escapeShellArg cfg.admin.name} \
+                    "$(cat "$CREDENTIALS_DIRECTORY/admin-password")" |
+                    curl -sS -K - -H 'Content-Type: application/json' "$@"
+                }
+                status() { fj -o /dev/null -w '%{http_code}' "$@"; }
+                forks=${lib.boolToString mirrorCfg.includeForks}
+                for owner in ${lib.escapeShellArgs mirrorCfg.owners}; do
+                  if [ "$(status "$api/orgs/$owner")" = 404 ]; then
+                    fj -f -X POST "$api/orgs" \
+                      -d "$(jq -n --arg o "$owner" '{username: $o, visibility: "private"}')" >/dev/null
+                    echo "created org $owner"
+                  fi
+                  page=1
+                  while :; do
+                    repos=$(curl -fsS -H 'Accept: application/vnd.github+json' \
+                      "${mirrorCfg.apiUrl}/users/$owner/repos?per_page=100&type=owner&page=$page")
+                    for name in $(jq -r --argjson forks "$forks" \
+                      '.[] | select((.archived | not) and (.private | not) and ($forks or (.fork | not))) | .name' \
+                      <<<"$repos"); do
+                      [ "$(status "$api/repos/$owner/$name")" = 404 ] || continue
+                      fj -f -X POST "$api/repos/migrate" -d "$(jq -n \
+                        --arg url "${mirrorCfg.cloneBase}/$owner/$name.git" \
+                        --arg owner "$owner" --arg name "$name" --arg every ${lib.escapeShellArg mirrorCfg.interval} \
+                        '{clone_addr: $url, repo_owner: $owner, repo_name: $name, mirror: true,
+                          mirror_interval: $every, private: true, service: "git"}')" >/dev/null
+                      echo "mirroring $owner/$name"
+                    done
+                    # A short page is the last one.
+                    [ "$(jq length <<<"$repos")" -eq 100 ] || break
+                    page=$((page + 1))
+                  done
+                done
+              '';
+            };
+
+            systemd.timers.forgejo-github-mirrors = lib.mkIf hasMirrors {
+              wantedBy = [ "timers.target" ];
+              timerConfig = {
+                OnBootSec = "5min";
+                OnCalendar = "daily";
+                RandomizedDelaySec = "1h";
+              };
             };
 
             networking.firewall.allowedTCPPorts = [ cfg.port ] ++ lib.optional cfg.ssh.enable cfg.ssh.port;

@@ -17,6 +17,23 @@ let
       id_token_signing_alg_values_supported = [ "RS256" ];
     }
   );
+  # Stand-in for GitHub: the repo listing (own, fork, archived) and the own
+  # repo as a bare repo over git's dumb HTTP protocol.
+  fakeGithub = pkgs.runCommand "fake-github" { nativeBuildInputs = [ pkgs.git ]; } ''
+    mkdir -p $out/users/kleinbem $out/kleinbem
+    cat > $out/users/kleinbem/repos <<'JSON'
+    [
+      {"name": "demo", "archived": false, "private": false, "fork": false},
+      {"name": "forked", "archived": false, "private": false, "fork": true},
+      {"name": "old", "archived": true, "private": false, "fork": false}
+    ]
+    JSON
+    export HOME=$TMPDIR
+    git init -q -b main work
+    git -C work -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+    git clone -q --bare work $out/kleinbem/demo.git
+    git -C $out/kleinbem/demo.git update-server-info
+  '';
 in
 pkgs.testers.runNixOSTest {
   name = "forgejo";
@@ -34,6 +51,7 @@ pkgs.testers.runNixOSTest {
       config = {
         # Forgejo and Postgres run inside the container in this guest.
         virtualisation.memorySize = 2048;
+        environment.systemPackages = [ pkgs.jq ];
 
         networking = {
           bridges.br0.interfaces = [ ];
@@ -43,8 +61,11 @@ pkgs.testers.runNixOSTest {
               prefixLength = 24;
             }
           ];
-          # The fake OIDC endpoint below.
-          firewall.allowedTCPPorts = [ 8000 ];
+          # The fake OIDC and GitHub endpoints below.
+          firewall.allowedTCPPorts = [
+            8000
+            8001
+          ];
         };
 
         # TEST-ONLY secrets, protect nothing.
@@ -62,11 +83,24 @@ pkgs.testers.runNixOSTest {
           serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 -m http.server 8000 --bind 10.85.99.1 --directory ${oidcRoot}";
         };
 
+        systemd.services.fake-github = {
+          wantedBy = [ "multi-user.target" ];
+          requires = [ "network-addresses-br0.service" ];
+          after = [ "network-addresses-br0.service" ];
+          serviceConfig.ExecStart = "${pkgs.python3}/bin/python3 -m http.server 8001 --bind 10.85.99.1 --directory ${fakeGithub}";
+        };
+
         my.containers.forgejo = {
           enable = true;
           ip = "10.85.99.10/24";
           hostDataDir = "/var/lib/images/forgejo";
           admin.passwordFile = "/etc/forgejo-test/admin-password";
+          mirrors.github = {
+            owners = [ "kleinbem" ];
+            apiUrl = "http://10.85.99.1:8001";
+            cloneBase = "http://10.85.99.1:8001";
+            allowLocalNetworks = true;
+          };
           oidc = {
             enable = true;
             issuerUrl = "http://10.85.99.1:8000/.well-known/openid-configuration";
@@ -120,6 +154,22 @@ pkgs.testers.runNixOSTest {
 
     with subtest("no open sign-up"):
         machine.fail("curl -sf http://10.85.99.10:3000/user/sign_up | grep -q 'name=\"user_name\"'")
+
+    with subtest("mirrors: own repos only, created once"):
+        inside("systemctl start forgejo-github-mirrors.service")
+        api = "curl -sf -u martin:test-admin-password-1 http://10.85.99.10:3000/api/v1"
+        machine.wait_until_succeeds(
+            f"{api}/repos/kleinbem/demo | grep -q '\"mirror\":true'", timeout=timedelta(minutes=2)
+        )
+        machine.wait_until_succeeds(
+            f"{api}/repos/kleinbem/demo | grep -q '\"empty\":false'", timeout=timedelta(minutes=2)
+        )
+        machine.fail(f"{api}/repos/kleinbem/forked")
+        machine.fail(f"{api}/repos/kleinbem/old")
+        inside("systemctl start forgejo-github-mirrors.service")
+        print(machine.succeed("nixos-container run forgejo -- journalctl --no-pager -u forgejo-github-mirrors.service"))
+        count = machine.succeed(f"{api}/orgs/kleinbem/repos | jq length").strip()
+        assert count == "1", count
 
     with subtest("state is on the host bind mount"):
         machine.succeed("test -d /var/lib/images/forgejo/repositories")
