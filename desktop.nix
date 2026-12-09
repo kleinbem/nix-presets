@@ -184,6 +184,7 @@ in
         ];
         # Short dir cache: change polling fails when the Drive API quota is hit,
         # and a long cache then hides files uploaded from elsewhere for days.
+        # no-link: rclone's shared client quota; Advanced Protection blocks an own client.
         # tpslimit stays under Google's 10 req/s per user; fail fast at the 750 GiB/day cap.
         ExecStart = ''
           ${pkgs.rclone}/bin/rclone mount gdrive: %h/GoogleDrive \
