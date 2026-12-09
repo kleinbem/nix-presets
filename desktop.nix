@@ -184,9 +184,13 @@ in
         ];
         # Short dir cache: change polling fails when the Drive API quota is hit,
         # and a long cache then hides files uploaded from elsewhere for days.
+        # tpslimit stays under Google's 10 req/s per user; fail fast at the 750 GiB/day cap.
         ExecStart = ''
           ${pkgs.rclone}/bin/rclone mount gdrive: %h/GoogleDrive \
             --allow-other \
+            --tpslimit 8 \
+            --drive-chunk-size 64M \
+            --drive-stop-on-upload-limit \
             --allow-non-empty \
             --vfs-cache-mode full \
             --vfs-cache-max-size 10G \
