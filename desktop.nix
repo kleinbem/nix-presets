@@ -176,21 +176,30 @@ in
         After = [ "network-online.target" ];
       };
       Service = {
-        Type = "simple";
+        # rclone reports readiness via sd_notify once the mount is up; allow time
+        # for a cold 10G cache scan or Drive backoff before systemd gives up.
+        Type = "notify";
+        TimeoutStartSec = "3min";
         Environment = "PATH=/run/wrappers/bin:$PATH";
-        # Wait for network to be fully ready before mounting
         ExecStartPre = [
-          "${pkgs.coreutils}/bin/sleep 5"
           "${pkgs.coreutils}/bin/mkdir -p %h/GoogleDrive"
         ];
+        # Short dir cache: change polling fails when the Drive API quota is hit,
+        # and a long cache then hides files uploaded from elsewhere for days.
+        # no-link: rclone's shared client quota; Advanced Protection blocks an own client.
+        # tpslimit stays under Google's 10 req/s per user; fail fast at the 750 GiB/day cap.
         ExecStart = ''
           ${pkgs.rclone}/bin/rclone mount gdrive: %h/GoogleDrive \
             --allow-other \
+            --tpslimit 8 \
+            --drive-chunk-size 64M \
+            --drive-stop-on-upload-limit \
             --allow-non-empty \
             --vfs-cache-mode full \
             --vfs-cache-max-size 10G \
             --vfs-cache-max-age 24h \
-            --dir-cache-time 1000h \
+            --dir-cache-time 5m \
+            --poll-interval 1m \
             --log-level INFO
         '';
         ExecStop = "/run/wrappers/bin/fusermount3 -uz %h/GoogleDrive";
@@ -209,11 +218,12 @@ in
         After = [ "network-online.target" ];
       };
       Service = {
-        Type = "simple";
+        # rclone reports readiness via sd_notify once the mount is up; allow time
+        # for a cold 10G cache scan or Drive backoff before systemd gives up.
+        Type = "notify";
+        TimeoutStartSec = "3min";
         Environment = "PATH=/run/wrappers/bin:$PATH";
-        # Wait for network to be fully ready before mounting
         ExecStartPre = [
-          "${pkgs.coreutils}/bin/sleep 5"
           "${pkgs.coreutils}/bin/mkdir -p %h/OneDrive"
         ];
         ExecStart = ''
@@ -223,7 +233,8 @@ in
             --vfs-cache-mode full \
             --vfs-cache-max-size 10G \
             --vfs-cache-max-age 24h \
-            --dir-cache-time 1000h \
+            --dir-cache-time 5m \
+            --poll-interval 1m \
             --log-level INFO
         '';
         ExecStop = "/run/wrappers/bin/fusermount3 -uz %h/OneDrive";
