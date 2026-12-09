@@ -176,8 +176,10 @@ in
         After = [ "network-online.target" ];
       };
       Service = {
-        # rclone reports readiness via sd_notify once the mount is up.
+        # rclone reports readiness via sd_notify once the mount is up; allow time
+        # for a cold 10G cache scan or Drive backoff before systemd gives up.
         Type = "notify";
+        TimeoutStartSec = "3min";
         Environment = "PATH=/run/wrappers/bin:$PATH";
         ExecStartPre = [
           "${pkgs.coreutils}/bin/mkdir -p %h/GoogleDrive"
@@ -216,8 +218,10 @@ in
         After = [ "network-online.target" ];
       };
       Service = {
-        # rclone reports readiness via sd_notify once the mount is up.
+        # rclone reports readiness via sd_notify once the mount is up; allow time
+        # for a cold 10G cache scan or Drive backoff before systemd gives up.
         Type = "notify";
+        TimeoutStartSec = "3min";
         Environment = "PATH=/run/wrappers/bin:$PATH";
         ExecStartPre = [
           "${pkgs.coreutils}/bin/mkdir -p %h/OneDrive"
