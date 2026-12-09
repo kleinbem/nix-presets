@@ -176,13 +176,14 @@ in
         After = [ "network-online.target" ];
       };
       Service = {
-        Type = "simple";
+        # rclone reports readiness via sd_notify once the mount is up.
+        Type = "notify";
         Environment = "PATH=/run/wrappers/bin:$PATH";
-        # Wait for network to be fully ready before mounting
         ExecStartPre = [
-          "${pkgs.coreutils}/bin/sleep 5"
           "${pkgs.coreutils}/bin/mkdir -p %h/GoogleDrive"
         ];
+        # Short dir cache: change polling fails when the Drive API quota is hit,
+        # and a long cache then hides files uploaded from elsewhere for days.
         ExecStart = ''
           ${pkgs.rclone}/bin/rclone mount gdrive: %h/GoogleDrive \
             --allow-other \
@@ -190,7 +191,8 @@ in
             --vfs-cache-mode full \
             --vfs-cache-max-size 10G \
             --vfs-cache-max-age 24h \
-            --dir-cache-time 1000h \
+            --dir-cache-time 5m \
+            --poll-interval 1m \
             --log-level INFO
         '';
         ExecStop = "/run/wrappers/bin/fusermount3 -uz %h/GoogleDrive";
@@ -209,11 +211,10 @@ in
         After = [ "network-online.target" ];
       };
       Service = {
-        Type = "simple";
+        # rclone reports readiness via sd_notify once the mount is up.
+        Type = "notify";
         Environment = "PATH=/run/wrappers/bin:$PATH";
-        # Wait for network to be fully ready before mounting
         ExecStartPre = [
-          "${pkgs.coreutils}/bin/sleep 5"
           "${pkgs.coreutils}/bin/mkdir -p %h/OneDrive"
         ];
         ExecStart = ''
@@ -223,7 +224,8 @@ in
             --vfs-cache-mode full \
             --vfs-cache-max-size 10G \
             --vfs-cache-max-age 24h \
-            --dir-cache-time 1000h \
+            --dir-cache-time 5m \
+            --poll-interval 1m \
             --log-level INFO
         '';
         ExecStop = "/run/wrappers/bin/fusermount3 -uz %h/OneDrive";
