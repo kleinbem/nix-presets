@@ -147,9 +147,12 @@ in
 
             hindsight-embeddings = {
               wantedBy = [ "multi-user.target" ];
+              # Keep retrying: recall and retain both need embeddings.
+              unitConfig.StartLimitIntervalSec = 0;
               serviceConfig = {
                 DynamicUser = true;
                 Restart = "on-failure";
+                RestartSec = 10;
                 # Qwen3-Embedding needs last-token pooling; a whole input must fit in one ubatch.
                 ExecStart = lib.escapeShellArgs [
                   (lib.getExe' pkgs.llama-cpp "llama-server")
@@ -206,6 +209,7 @@ in
                 HINDSIGHT_API_TENANT_EXTENSION = "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension";
               }
               // cfg.environment;
+              unitConfig.StartLimitIntervalSec = 0;
               serviceConfig = {
                 ExecStart = lib.getExe cfg.package;
                 User = "hindsight";
