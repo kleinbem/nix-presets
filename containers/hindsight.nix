@@ -103,7 +103,11 @@ in
         name = "hindsight";
         inherit cfg;
         inherit (cfg) secretsFile;
-        subDirs = [ "postgresql" ];
+        # Siblings, not nested: StateDirectory= chowns its whole tree to hindsight.
+        subDirs = [
+          "postgresql"
+          "state"
+        ];
         innerConfig = {
           users.users.hindsight = {
             isSystemUser = true;
@@ -223,7 +227,7 @@ in
             isReadOnly = false;
           };
           "/var/lib/hindsight" = {
-            hostPath = cfg.hostDataDir;
+            hostPath = "${cfg.hostDataDir}/state";
             isReadOnly = false;
           };
         };

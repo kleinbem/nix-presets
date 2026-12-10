@@ -114,6 +114,27 @@ pkgs.testers.runNixOSTest {
             " -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"0\"}}}'"
         )
 
+    with subtest("agents' mcp-proxy bridge lists the memory tools"):
+        # Same transport and token handling as mcp.nix's hindsight-mcp wrapper.
+        init = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}'
+        ready = '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+        tools = '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+        out = machine.succeed(
+            f"(printf '%s\\n%s\\n%s\\n' '{init}' '{ready}' '{tools}'; sleep 10)"
+            " | API_ACCESS_TOKEN=${apiKey} timeout 30 ${pkgs.mcp-proxy}/bin/mcp-proxy"
+            " --transport streamablehttp ${base}/mcp/test/ 2>/dev/null || true"
+        )
+        assert '"recall"' in out and '"retain"' in out, out
+
+    with subtest("memories survive a container restart"):
+        machine.succeed("systemctl restart container@hindsight.service")
+        machine.wait_until_succeeds("curl -sf ${base}/health", timeout=timedelta(minutes=5))
+        out = machine.succeed(
+            "curl -sf -X POST ${base}/v1/default/banks/test/memories/recall ${auth}"
+            " -H 'Content-Type: application/json' -d '{\"query\":\"Where does the memory server run?\"}'"
+        )
+        assert "mac-mini" in out, out
+
     with subtest("state is on the host bind mount"):
         machine.succeed("test -n \"$(ls -A /var/lib/images/hindsight/postgresql)\"")
   '';

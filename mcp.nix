@@ -111,6 +111,24 @@
         description = "Enable sequential thinking MCP server (superseded by native model thinking)";
       };
     };
+    hindsight = {
+      enable = lib.mkEnableOption "the fleet's Hindsight memory bank as an MCP server (via mcp-proxy)";
+      url = lib.mkOption {
+        type = lib.types.str;
+        example = "http://10.85.50.10:8888";
+        description = "Base URL of the Hindsight API (containers/hindsight.nix).";
+      };
+      bank = lib.mkOption {
+        type = lib.types.str;
+        default = "fleet";
+        description = "Memory bank every agent shares; its MCP endpoint is <url>/mcp/<bank>/.";
+      };
+      tokenFile = lib.mkOption {
+        type = lib.types.str;
+        default = "/run/secrets/hindsight_api_key";
+        description = "File holding the API key, read at launch so it never lands in mcp_config.json.";
+      };
+    };
     homeAssistant = {
       enable = lib.mkOption {
         type = lib.types.bool;
@@ -311,6 +329,28 @@
                   exit 1
                 fi
                 exec mcp-proxy --transport streamablehttp "$(tr -d '\n' < "$url_file")"
+              '';
+            }
+          );
+          args = [ ];
+        };
+      })
+      // (lib.optionalAttrs config.modules.mcp.hindsight.enable {
+        hindsight = {
+          command = lib.getExe (
+            pkgs.writeShellApplication {
+              name = "hindsight-mcp";
+              runtimeInputs = [ pkgs.mcp-proxy ];
+              text = with config.modules.mcp.hindsight; ''
+                token_file=${lib.escapeShellArg tokenFile}
+                if [ ! -r "$token_file" ]; then
+                  echo "hindsight-mcp: $token_file missing or unreadable — the host needs hindsight_api_key from kleinbem-secrets" >&2
+                  exit 1
+                fi
+                # The env var keeps the key out of argv.
+                API_ACCESS_TOKEN="$(tr -d '\n' < "$token_file")"
+                export API_ACCESS_TOKEN
+                exec mcp-proxy --transport streamablehttp ${lib.escapeShellArg "${url}/mcp/${bank}/"}
               '';
             }
           );
