@@ -191,6 +191,11 @@
                 module = self.nixosModules.ente;
               };
 
+              hindsight = import ./checks/hindsight.nix {
+                inherit pkgs;
+                module = self.nixosModules.hindsight;
+              };
+
               dashboard-foyer = import ./checks/dashboard-foyer.nix {
                 inherit pkgs;
                 module = self.nixosModules.dashboard-foyer;
@@ -343,6 +348,7 @@
               backup-engine = ./nixosModules/backup-engine;
               paperless = import ./containers/paperless.nix { inherit self; };
               anythingllm = import ./containers/anythingllm.nix { inherit self; };
+              hindsight = import ./containers/hindsight.nix { inherit self; };
               ente = import ./containers/ente.nix { inherit self inputs; };
               vaultwarden = import ./containers/vaultwarden.nix { inherit self; };
               gatus = import ./containers/gatus.nix { inherit self; };
