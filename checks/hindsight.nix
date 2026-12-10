@@ -1,0 +1,120 @@
+# NixOS VM test for containers/hindsight.nix: the container boots, Postgres
+# has pgvector, the local embedding server answers, the API refuses requests
+# without the key, and retain + recall work end to end (mock LLM).
+#   nix build .#checks.x86_64-linux.hindsight
+{ pkgs, module }:
+let
+  apiKey = "test-api-key-1";
+  base = "http://10.85.99.10:8888";
+  auth = "-H 'Authorization: Bearer ${apiKey}'";
+in
+pkgs.testers.runNixOSTest {
+  name = "hindsight";
+
+  nodes.machine =
+    { lib, ... }:
+    {
+      imports = [ module ];
+
+      options.my = {
+        network.bridge = lib.mkOption { default = "br0"; };
+        hardware.gpuRenderNode = lib.mkOption { default = null; };
+      };
+
+      config = {
+        virtualisation = {
+          memorySize = 4096;
+          cores = 2;
+        };
+
+        networking = {
+          bridges.br0.interfaces = [ ];
+          interfaces.br0.ipv4.addresses = [
+            {
+              address = "10.85.99.1";
+              prefixLength = 24;
+            }
+          ];
+        };
+
+        # TEST-ONLY secret, protects nothing.
+        environment.etc."hindsight-test/env".text = ''
+          HINDSIGHT_API_TENANT_API_KEY=${apiKey}
+        '';
+
+        my.containers.hindsight = {
+          enable = true;
+          ip = "10.85.99.10/24";
+          secretsFile = "/etc/hindsight-test/env";
+          llm = {
+            provider = "mock";
+            model = "mock-model";
+          };
+        };
+      };
+    };
+
+  testScript = ''
+    import json
+    from datetime import timedelta
+
+    def inside(cmd):
+        return machine.succeed(f"nixos-container run hindsight -- {cmd}")
+
+    machine.wait_for_unit("container@hindsight.service")
+    try:
+        machine.wait_until_succeeds(
+            "curl -sf ${base}/health", timeout=timedelta(minutes=10)
+        )
+    finally:
+        print(machine.execute("nixos-container run hindsight -- systemctl status --no-pager hindsight.service hindsight-embeddings.service hindsight-db-extensions.service")[1])
+        print(machine.execute("nixos-container run hindsight -- journalctl --no-pager -n 200 -u hindsight.service")[1])
+
+    with subtest("pgvector is installed"):
+        out = inside("runuser -u postgres -- psql -d hindsight -tAc \"SELECT extname FROM pg_extension\"")
+        assert "vector" in out, out
+
+    with subtest("embeddings are 1024-dimensional"):
+        out = inside(
+            "curl -sf http://127.0.0.1:8081/v1/embeddings -H 'Content-Type: application/json'"
+            " -d '{\"input\":\"hello\",\"model\":\"qwen3-embedding\"}'"
+        )
+        assert len(json.loads(out)["data"][0]["embedding"]) == 1024
+
+    with subtest("API and MCP need the key"):
+        code = machine.succeed(
+            "curl -s -o /dev/null -w '%{http_code}' -X POST ${base}/v1/default/banks/test/memories"
+            " -H 'Content-Type: application/json' -d '{\"items\":[{\"content\":\"x\"}]}'"
+        ).strip()
+        assert code in ("401", "403"), code
+        code = machine.succeed(
+            "curl -s -o /dev/null -w '%{http_code}' -X POST ${base}/mcp/test/"
+            " -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream'"
+            " -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"0\"}}}'"
+        ).strip()
+        assert code in ("401", "403"), code
+
+    with subtest("retain and recall"):
+        machine.succeed(
+            "curl -sf -X POST ${base}/v1/default/banks/test/memories ${auth}"
+            " -H 'Content-Type: application/json'"
+            " -d '{\"items\":[{\"content\":\"The fleet memory server runs on mac-mini.\"}]}'"
+        )
+        out = machine.succeed(
+            "curl -sf -X POST ${base}/v1/default/banks/test/memories/recall ${auth}"
+            " -H 'Content-Type: application/json' -d '{\"query\":\"Where does the memory server run?\"}'"
+        )
+        texts = [r["text"] for r in json.loads(out)["results"]]
+        assert any("mac-mini" in t for t in texts), texts
+
+    with subtest("MCP answers with the key"):
+        machine.succeed(
+            "curl -sf -X POST ${base}/mcp/test/ ${auth}"
+            " -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream'"
+            " -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"0\"}}}'"
+        )
+
+    with subtest("state is on the host bind mount"):
+        machine.succeed("test -n \"$(ls -A /var/lib/images/hindsight/postgresql)\"")
+  '';
+}
