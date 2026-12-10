@@ -75,10 +75,11 @@ in
     };
     embeddings = {
       model = lib.mkOption {
-        type = lib.types.path;
+        # The container sees /nix/store, not arbitrary host paths.
+        type = lib.types.pathInStore;
         default = defaultEmbeddingModel;
         defaultText = lib.literalMD "Qwen3-Embedding-0.6B Q8_0 GGUF";
-        description = "GGUF embedding model served by an in-container llama-server.";
+        description = "GGUF embedding model (a store path, e.g. a fetchurl) served by an in-container llama-server.";
       };
       threads = lib.mkOption {
         type = lib.types.ints.positive;
