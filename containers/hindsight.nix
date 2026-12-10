@@ -43,7 +43,11 @@ in
       type = lib.types.nullOr lib.types.str;
       default = "4G";
     };
-    package = lib.mkPackageOption pkgs "hindsight-api-slim" { };
+    package = lib.mkOption {
+      type = lib.types.nullOr lib.types.package;
+      default = null;
+      description = "Hindsight server package; null uses the container's pkgs.hindsight-api-slim.";
+    };
     secretsFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -109,122 +113,126 @@ in
           "postgresql"
           "state"
         ];
-        innerConfig = {
-          users.users.hindsight = {
-            isSystemUser = true;
-            group = "hindsight";
-            home = "/var/lib/hindsight";
-          };
-          users.groups.hindsight = { };
+        # A function so packages come from the container's pkgs, which carries
+        # the held-packages overlay mkContainer adds.
+        innerConfig =
+          { pkgs, config, ... }:
+          {
+            users.users.hindsight = {
+              isSystemUser = true;
+              group = "hindsight";
+              home = "/var/lib/hindsight";
+            };
+            users.groups.hindsight = { };
 
-          services.postgresql = {
-            enable = true;
-            # Major pinned: an unpinned default changes under a nixpkgs bump
-            # and Postgres then refuses to start on the existing datadir.
-            package = pkgs.postgresql_17;
-            extensions = ps: [ ps.pgvector ];
-            ensureDatabases = [ "hindsight" ];
-            ensureUsers = [
-              {
-                name = "hindsight";
-                ensureDBOwnership = true;
-              }
-            ];
-          };
-
-          systemd.services = {
-            # pgvector isn't a trusted extension, so the database owner can't
-            # create it; Hindsight skips extensions that already exist.
-            hindsight-db-extensions = {
-              after = [ "postgresql-setup.service" ];
-              requires = [ "postgresql-setup.service" ];
-              serviceConfig = {
-                Type = "oneshot";
-                RemainAfterExit = true;
-                User = "postgres";
-                ExecStart = ''${lib.getExe' pkgs.postgresql_17 "psql"} -d hindsight -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector" -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"'';
-              };
+            services.postgresql = {
+              enable = true;
+              # Major pinned: an unpinned default changes under a nixpkgs bump
+              # and Postgres then refuses to start on the existing datadir.
+              package = pkgs.postgresql_17;
+              extensions = ps: [ ps.pgvector ];
+              ensureDatabases = [ "hindsight" ];
+              ensureUsers = [
+                {
+                  name = "hindsight";
+                  ensureDBOwnership = true;
+                }
+              ];
             };
 
-            hindsight-embeddings = {
-              wantedBy = [ "multi-user.target" ];
-              # Keep retrying: recall and retain both need embeddings.
-              unitConfig.StartLimitIntervalSec = 0;
-              serviceConfig = {
-                DynamicUser = true;
-                Restart = "on-failure";
-                RestartSec = 10;
-                # Qwen3-Embedding needs last-token pooling; a whole input must fit in one ubatch.
-                ExecStart = lib.escapeShellArgs [
-                  (lib.getExe' pkgs.llama-cpp "llama-server")
-                  "--model"
-                  cfg.embeddings.model
-                  "--embedding"
-                  "--pooling"
-                  "last"
-                  "--ctx-size"
-                  "8192"
-                  "--batch-size"
-                  "8192"
-                  "--ubatch-size"
-                  "8192"
-                  "--threads"
-                  (toString cfg.embeddings.threads)
-                  "--host"
-                  "127.0.0.1"
-                  "--port"
-                  (toString embedPort)
+            systemd.services = {
+              # pgvector isn't a trusted extension, so the database owner can't
+              # create it; Hindsight skips extensions that already exist.
+              hindsight-db-extensions = {
+                after = [ "postgresql-setup.service" ];
+                requires = [ "postgresql-setup.service" ];
+                serviceConfig = {
+                  Type = "oneshot";
+                  RemainAfterExit = true;
+                  User = "postgres";
+                  ExecStart = ''${lib.getExe' config.services.postgresql.package "psql"} -d hindsight -v ON_ERROR_STOP=1 -c "CREATE EXTENSION IF NOT EXISTS vector" -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"'';
+                };
+              };
+
+              hindsight-embeddings = {
+                wantedBy = [ "multi-user.target" ];
+                # Keep retrying: recall and retain both need embeddings.
+                unitConfig.StartLimitIntervalSec = 0;
+                serviceConfig = {
+                  DynamicUser = true;
+                  Restart = "on-failure";
+                  RestartSec = 10;
+                  # Qwen3-Embedding needs last-token pooling; a whole input must fit in one ubatch.
+                  ExecStart = lib.escapeShellArgs [
+                    (lib.getExe' pkgs.llama-cpp "llama-server")
+                    "--model"
+                    cfg.embeddings.model
+                    "--embedding"
+                    "--pooling"
+                    "last"
+                    "--ctx-size"
+                    "8192"
+                    "--batch-size"
+                    "8192"
+                    "--ubatch-size"
+                    "8192"
+                    "--threads"
+                    (toString cfg.embeddings.threads)
+                    "--host"
+                    "127.0.0.1"
+                    "--port"
+                    (toString embedPort)
+                  ];
+                };
+              };
+
+              hindsight = {
+                wantedBy = [ "multi-user.target" ];
+                after = [
+                  "hindsight-db-extensions.service"
+                  "hindsight-embeddings.service"
                 ];
+                requires = [
+                  "hindsight-db-extensions.service"
+                  "hindsight-embeddings.service"
+                ];
+                environment = {
+                  HOME = "/var/lib/hindsight";
+                  HINDSIGHT_API_HOST = "0.0.0.0";
+                  HINDSIGHT_API_PORT = toString cfg.port;
+                  HINDSIGHT_API_DATABASE_URL = "postgresql://hindsight@/hindsight?host=/run/postgresql";
+                  HINDSIGHT_API_LLM_PROVIDER = cfg.llm.provider;
+                  HINDSIGHT_API_LLM_MODEL = cfg.llm.model;
+                  HINDSIGHT_API_EMBEDDINGS_PROVIDER = "openai";
+                  HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL = "http://127.0.0.1:${toString embedPort}/v1";
+                  HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL = "qwen3-embedding";
+                  # llama-server takes no key, the OpenAI client needs one.
+                  HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY = "unused";
+                  # No reranker model: rank with reciprocal rank fusion alone.
+                  HINDSIGHT_API_RERANKER_PROVIDER = "rrf";
+                }
+                // lib.optionalAttrs (cfg.llm.baseUrl != null) {
+                  HINDSIGHT_API_LLM_BASE_URL = cfg.llm.baseUrl;
+                }
+                // lib.optionalAttrs cfg.requireApiKey {
+                  HINDSIGHT_API_TENANT_EXTENSION = "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension";
+                }
+                // cfg.environment;
+                unitConfig.StartLimitIntervalSec = 0;
+                serviceConfig = {
+                  ExecStart = lib.getExe (if cfg.package != null then cfg.package else pkgs.hindsight-api-slim);
+                  User = "hindsight";
+                  Group = "hindsight";
+                  StateDirectory = "hindsight";
+                  EnvironmentFile = lib.optional (cfg.secretsFile != null) secretsPath;
+                  Restart = "on-failure";
+                  RestartSec = 10;
+                };
               };
             };
 
-            hindsight = {
-              wantedBy = [ "multi-user.target" ];
-              after = [
-                "hindsight-db-extensions.service"
-                "hindsight-embeddings.service"
-              ];
-              requires = [
-                "hindsight-db-extensions.service"
-                "hindsight-embeddings.service"
-              ];
-              environment = {
-                HOME = "/var/lib/hindsight";
-                HINDSIGHT_API_HOST = "0.0.0.0";
-                HINDSIGHT_API_PORT = toString cfg.port;
-                HINDSIGHT_API_DATABASE_URL = "postgresql://hindsight@/hindsight?host=/run/postgresql";
-                HINDSIGHT_API_LLM_PROVIDER = cfg.llm.provider;
-                HINDSIGHT_API_LLM_MODEL = cfg.llm.model;
-                HINDSIGHT_API_EMBEDDINGS_PROVIDER = "openai";
-                HINDSIGHT_API_EMBEDDINGS_OPENAI_BASE_URL = "http://127.0.0.1:${toString embedPort}/v1";
-                HINDSIGHT_API_EMBEDDINGS_OPENAI_MODEL = "qwen3-embedding";
-                # llama-server takes no key, the OpenAI client needs one.
-                HINDSIGHT_API_EMBEDDINGS_OPENAI_API_KEY = "unused";
-                # No reranker model: rank with reciprocal rank fusion alone.
-                HINDSIGHT_API_RERANKER_PROVIDER = "rrf";
-              }
-              // lib.optionalAttrs (cfg.llm.baseUrl != null) {
-                HINDSIGHT_API_LLM_BASE_URL = cfg.llm.baseUrl;
-              }
-              // lib.optionalAttrs cfg.requireApiKey {
-                HINDSIGHT_API_TENANT_EXTENSION = "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension";
-              }
-              // cfg.environment;
-              unitConfig.StartLimitIntervalSec = 0;
-              serviceConfig = {
-                ExecStart = lib.getExe cfg.package;
-                User = "hindsight";
-                Group = "hindsight";
-                StateDirectory = "hindsight";
-                EnvironmentFile = lib.optional (cfg.secretsFile != null) secretsPath;
-                Restart = "on-failure";
-                RestartSec = 10;
-              };
-            };
+            networking.firewall.allowedTCPPorts = [ cfg.port ];
           };
-
-          networking.firewall.allowedTCPPorts = [ cfg.port ];
-        };
 
         bindMounts = {
           "/var/lib/postgresql" = {
