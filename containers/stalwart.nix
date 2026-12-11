@@ -18,8 +18,23 @@ let
 
   # Account secrets reach the container as bind mounts, then the service via
   # LoadCredential, since the sops files are root-only.
-  accountSecretPath = name: "/run/secrets/stalwart-account-${name}";
-  accountCredential = name: "account_${name}";
+  # Per-account host files: the password, and optionally the primary address
+  # (kept out of the image so it stays private).
+  accountFiles =
+    a: { secret = a.secretFile; } // lib.optionalAttrs (a.emailFile != null) { email = a.emailFile; };
+  accountPath = name: kind: "/run/secrets/stalwart-account-${name}-${kind}";
+  accountCredential = name: kind: "account_${name}_${kind}";
+  accountMacro =
+    name: kind: "%{file:/run/credentials/stalwart.service/${accountCredential name kind}}%";
+  forAccountFiles =
+    f:
+    lib.listToAttrs (
+      lib.concatLists (
+        lib.mapAttrsToList (
+          name: a: lib.mapAttrsToList (kind: hostPath: f name kind hostPath) (accountFiles a)
+        ) cfg.accounts
+      )
+    );
 in
 {
   imports = [ ../nixosModules/backup-engine ];
@@ -80,8 +95,21 @@ in
         lib.types.submodule {
           options = {
             emails = lib.mkOption {
-              type = lib.types.nonEmptyListOf lib.types.str;
-              description = "Addresses; the first is primary, the rest are aliases.";
+              type = lib.types.listOf lib.types.str;
+              default = [ ];
+              description = ''
+                Addresses written into the config. The first is primary unless
+                emailFile is set; the rest are aliases.
+              '';
+            };
+            emailFile = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = ''
+                Host path to a file holding the primary address, without a
+                trailing newline. Read at startup, so the address stays out of
+                the image and the Nix store.
+              '';
             };
             description = lib.mkOption {
               type = lib.types.nullOr lib.types.str;
@@ -128,9 +156,10 @@ in
               lib.optionalAttrs hasAdmin {
                 admin_secret = "/run/secrets/stalwart-admin-secret";
               }
-              // lib.mapAttrs' (
-                name: _: lib.nameValuePair (accountCredential name) (accountSecretPath name)
-              ) cfg.accounts;
+              // forAccountFiles (
+                name: kind: _:
+                lib.nameValuePair (accountCredential name kind) (accountPath name kind)
+              );
 
             settings = {
               server.hostname = "mail.${cfg.domain}";
@@ -177,8 +206,8 @@ in
                   {
                     inherit name;
                     class = if a.admin then "admin" else "individual";
-                    email = a.emails;
-                    secret = "%{file:/run/credentials/stalwart.service/${accountCredential name}}%";
+                    email = lib.optional (a.emailFile != null) (accountMacro name "email") ++ a.emails;
+                    secret = accountMacro name "secret";
                   }
                   // lib.optionalAttrs (a.description != null) { inherit (a) description; }
                 ) cfg.accounts;
@@ -241,13 +270,13 @@ in
             isReadOnly = true;
           };
         }
-        // lib.mapAttrs' (
-          name: a:
-          lib.nameValuePair (accountSecretPath name) {
-            hostPath = a.secretFile;
+        // forAccountFiles (
+          name: kind: hostPath:
+          lib.nameValuePair (accountPath name kind) {
+            inherit hostPath;
             isReadOnly = true;
           }
-        ) cfg.accounts
+        )
         // lib.optionalAttrs hasRelay {
           "/run/secrets/stalwart-relay" = {
             hostPath = cfg.relaySecretFile;
@@ -262,6 +291,10 @@ in
           lib.mapAttrsToList (name: _: {
             assertion = builtins.match "[a-z0-9._-]+" name != null;
             message = "my.containers.stalwart.accounts: login '${name}' must match [a-z0-9._-]+.";
+          }) cfg.accounts
+          ++ lib.mapAttrsToList (name: a: {
+            assertion = a.emailFile != null || a.emails != [ ];
+            message = "my.containers.stalwart.accounts.${name}: set emailFile or emails.";
           }) cfg.accounts
           ++ [
             {
