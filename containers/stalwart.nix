@@ -258,10 +258,18 @@ in
       {
         # Logins go into bind paths, LoadCredential IDs and %{file:}% macros,
         # and Stalwart lowercases them, so keep them to a safe lowercase set.
-        assertions = lib.mapAttrsToList (name: _: {
-          assertion = builtins.match "[a-z0-9._-]+" name != null;
-          message = "my.containers.stalwart.accounts: login '${name}' must match [a-z0-9._-]+.";
-        }) cfg.accounts;
+        assertions =
+          lib.mapAttrsToList (name: _: {
+            assertion = builtins.match "[a-z0-9._-]+" name != null;
+            message = "my.containers.stalwart.accounts: login '${name}' must match [a-z0-9._-]+.";
+          }) cfg.accounts
+          ++ [
+            {
+              # Stalwart checks the fallback admin first and never falls through.
+              assertion = !(hasAdmin && cfg.accounts ? admin);
+              message = "my.containers.stalwart.accounts: login 'admin' collides with the fallback admin; pick another login.";
+            }
+          ];
       }
       {
         my.backup.items.stalwart = {
