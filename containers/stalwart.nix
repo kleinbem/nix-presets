@@ -14,12 +14,12 @@ let
 
   hasRelay = cfg.relaySecretFile != null;
   hasAdmin = cfg.adminPasswordFile != null;
+  hasAccounts = cfg.accounts != { };
 
-  # No mailboxes here: persona emails live in kleinbem-secrets, and presets
-  # must not import nix-config. nix-config/scripts/persona-scaffold.sh creates
-  # accounts via POST /api/principal (stalwart-cli doesn't work with this 0.15.5).
-  # no-link: version skew, the 1.x stalwart-cli reads the schema API of newer servers.
-  # The NixOS module already defaults to a persistent internal directory.
+  # Account secrets reach the container as bind mounts, then the service via
+  # LoadCredential, since the sops files are root-only.
+  accountSecretPath = name: "/run/secrets/stalwart-account-${name}";
+  accountCredential = name: "account_${name}";
 in
 {
   imports = [ ../nixosModules/backup-engine ];
@@ -68,6 +68,41 @@ in
         configured (you then rely on an account created out-of-band).
       '';
     };
+    accounts = lib.mkOption {
+      default = { };
+      description = ''
+        Mail accounts, keyed by login name. Non-empty switches Stalwart to a
+        `memory` directory built from this set: accounts are read-only in the
+        webadmin, and mail data stays keyed by login name across changes.
+        Empty keeps the internal directory managed through the API.
+      '';
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            emails = lib.mkOption {
+              type = lib.types.nonEmptyListOf lib.types.str;
+              description = "Addresses; the first is primary, the rest are aliases.";
+            };
+            description = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+            };
+            admin = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = "Give the account Stalwart's admin role.";
+            };
+            secretFile = lib.mkOption {
+              type = lib.types.str;
+              description = ''
+                Host path to the account password: a `mkpasswd -m sha-512` hash
+                or plaintext, without a trailing newline (read verbatim).
+              '';
+            };
+          };
+        }
+      );
+    };
   }
   // tlsOpts;
 
@@ -89,9 +124,13 @@ in
 
             # Human fallback administrator, loaded via LoadCredential and
             # referenced by macro (`authentication.fallback-admin` in 0.15).
-            credentials = lib.mkIf hasAdmin {
-              admin_secret = "/run/secrets/stalwart-admin-secret";
-            };
+            credentials =
+              lib.optionalAttrs hasAdmin {
+                admin_secret = "/run/secrets/stalwart-admin-secret";
+              }
+              // lib.mapAttrs' (
+                name: _: lib.nameValuePair (accountCredential name) (accountSecretPath name)
+              ) cfg.accounts;
 
             settings = {
               server.hostname = "mail.${cfg.domain}";
@@ -129,6 +168,22 @@ in
                 user = "admin";
                 secret = "%{file:/run/credentials/stalwart.service/admin_secret}%";
               };
+            }
+            // lib.optionalAttrs hasAccounts {
+              directory.declared = {
+                type = "memory";
+                principals = lib.mapAttrsToList (
+                  name: a:
+                  {
+                    inherit name;
+                    class = if a.admin then "admin" else "individual";
+                    email = a.emails;
+                    secret = "%{file:/run/credentials/stalwart.service/${accountCredential name}}%";
+                  }
+                  // lib.optionalAttrs (a.description != null) { inherit (a) description; }
+                ) cfg.accounts;
+              };
+              storage.directory = "declared";
             }
             // lib.optionalAttrs hasRelay {
               # Outbound smart host for remote domains; local domains keep
@@ -186,6 +241,13 @@ in
             isReadOnly = true;
           };
         }
+        // lib.mapAttrs' (
+          name: a:
+          lib.nameValuePair (accountSecretPath name) {
+            hostPath = a.secretFile;
+            isReadOnly = true;
+          }
+        ) cfg.accounts
         // lib.optionalAttrs hasRelay {
           "/run/secrets/stalwart-relay" = {
             hostPath = cfg.relaySecretFile;
@@ -193,6 +255,22 @@ in
           };
         };
       })
+      {
+        # Logins go into bind paths, LoadCredential IDs and %{file:}% macros,
+        # and Stalwart lowercases them, so keep them to a safe lowercase set.
+        assertions =
+          lib.mapAttrsToList (name: _: {
+            assertion = builtins.match "[a-z0-9._-]+" name != null;
+            message = "my.containers.stalwart.accounts: login '${name}' must match [a-z0-9._-]+.";
+          }) cfg.accounts
+          ++ [
+            {
+              # Stalwart checks the fallback admin first and never falls through.
+              assertion = !(hasAdmin && cfg.accounts ? admin);
+              message = "my.containers.stalwart.accounts: login 'admin' collides with the fallback admin; pick another login.";
+            }
+          ];
+      }
       {
         my.backup.items.stalwart = {
           tier = "secure";
