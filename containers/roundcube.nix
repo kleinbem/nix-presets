@@ -26,7 +26,7 @@ in
     };
     domain = lib.mkOption {
       type = lib.types.str;
-      default = "webmail.kleinbem.dev";
+      example = "webmail.example.com";
       description = "Hostname the reverse proxy forwards to the container.";
     };
     mailHost = lib.mkOption {
