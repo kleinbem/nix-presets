@@ -36,10 +36,10 @@ in
     };
     verifyMailCert = lib.mkOption {
       type = lib.types.bool;
-      default = false;
+      default = true;
       description = ''
-        Verify the mail server's TLS certificate. Off by default because the
-        Stalwart preset serves a self-signed certificate on the bridge.
+        Verify the mail server's TLS certificate. Set false only for a server with
+        a self-signed certificate; user passwords travel on this connection.
       '';
     };
     memoryLimit = lib.mkOption {
