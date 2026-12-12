@@ -31,8 +31,11 @@ in
     };
     mailHost = lib.mkOption {
       type = lib.types.str;
-      example = "10.85.47.137";
-      description = "IMAP (143) and submission (587) server, reached with STARTTLS.";
+      example = "mail.example.com";
+      description = ''
+        IMAP (143) and submission (587) server, reached with STARTTLS. With
+        verifyMailCert, this must match a name in the server's certificate.
+      '';
     };
     verifyMailCert = lib.mkOption {
       type = lib.types.bool;
