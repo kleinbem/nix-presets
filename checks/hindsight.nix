@@ -52,6 +52,7 @@ pkgs.testers.runNixOSTest {
             provider = "openai";
             baseUrl = "http://127.0.0.1:9/v1";
             model = "test-model";
+            keyless = true;
           };
           environment = lib.genAttrs (map (op: "HINDSIGHT_API_${op}_LLM_PROVIDER") [
             "RETAIN"

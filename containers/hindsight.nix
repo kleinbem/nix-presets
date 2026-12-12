@@ -72,6 +72,11 @@ in
         default = null;
         example = "http://10.0.0.20:9337/v1";
       };
+      keyless = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "The LLM server at baseUrl takes no key: pass a placeholder so the provider starts.";
+      };
       model = lib.mkOption {
         type = lib.types.str;
         example = "Qwen3-4B-Q4_K_M";
@@ -213,8 +218,11 @@ in
                 }
                 // lib.optionalAttrs (cfg.llm.baseUrl != null) {
                   HINDSIGHT_API_LLM_BASE_URL = cfg.llm.baseUrl;
-                  # Hindsight refuses to start the openai provider without a key, a local server
-                  # takes none. A real key in secretsFile wins: EnvironmentFile= overrides this.
+                }
+                // lib.optionalAttrs cfg.llm.keyless {
+                  # Hindsight won't start the openai provider without a key, even for a keyless
+                  # server. A real key in secretsFile wins: EnvironmentFile= overrides this.
+                  # tracking: kleinbem/nix-presets#326
                   HINDSIGHT_API_LLM_API_KEY = "unused";
                 }
                 // lib.optionalAttrs cfg.requireApiKey {
