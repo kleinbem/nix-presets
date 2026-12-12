@@ -62,40 +62,42 @@ in
           "roundcube"
         ];
         innerConfig = {
-          # Major pinned: an unpinned default changes under a nixpkgs bump
-          # and Postgres then refuses to start on the existing datadir.
-          services.postgresql.package = pkgs.postgresql_17;
+          services = {
+            # Major pinned: an unpinned default changes under a nixpkgs bump
+            # and Postgres then refuses to start on the existing datadir.
+            postgresql.package = pkgs.postgresql_17;
 
-          services.roundcube = {
-            enable = true;
-            hostName = cfg.domain;
-            plugins = [
-              "archive"
-              "zipdownload"
-            ];
-            extraConfig =
-              let
-                skipVerify = lib.optionalString (!cfg.verifyMailCert) ''
-                  $mail_tls = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]];
-                  $config['imap_conn_options'] = $mail_tls;
-                  $config['smtp_conn_options'] = $mail_tls;
+            roundcube = {
+              enable = true;
+              hostName = cfg.domain;
+              plugins = [
+                "archive"
+                "zipdownload"
+              ];
+              extraConfig =
+                let
+                  skipVerify = lib.optionalString (!cfg.verifyMailCert) ''
+                    $mail_tls = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]];
+                    $config['imap_conn_options'] = $mail_tls;
+                    $config['smtp_conn_options'] = $mail_tls;
+                  '';
+                in
+                ''
+                  $config['imap_host'] = 'tls://${cfg.mailHost}:143';
+                  $config['smtp_host'] = 'tls://${cfg.mailHost}:587';
+                  $config['smtp_user'] = '%u';
+                  $config['smtp_pass'] = '%p';
+                  # TLS ends at the reverse proxy; keep generated URLs and cookies on https.
+                  $config['use_https'] = true;
+                  ${skipVerify}
                 '';
-              in
-              ''
-                $config['imap_host'] = 'tls://${cfg.mailHost}:143';
-                $config['smtp_host'] = 'tls://${cfg.mailHost}:587';
-                $config['smtp_user'] = '%u';
-                $config['smtp_pass'] = '%p';
-                # TLS ends at the reverse proxy; keep generated URLs and cookies on https.
-                $config['use_https'] = true;
-                ${skipVerify}
-              '';
-          };
+            };
 
-          # The reverse proxy terminates TLS, so nginx serves plain HTTP.
-          services.nginx.virtualHosts.${cfg.domain} = {
-            forceSSL = false;
-            enableACME = false;
+            # The reverse proxy terminates TLS, so nginx serves plain HTTP.
+            nginx.virtualHosts.${cfg.domain} = {
+              forceSSL = false;
+              enableACME = false;
+            };
           };
 
           networking.firewall.allowedTCPPorts = [ 80 ];
