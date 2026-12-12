@@ -72,6 +72,11 @@ in
         default = null;
         example = "http://10.0.0.20:9337/v1";
       };
+      keyless = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = "The LLM server at baseUrl takes no key (the Orin mesh, for example): pass a placeholder so the provider starts.";
+      };
       model = lib.mkOption {
         type = lib.types.str;
         example = "Qwen3-4B-Q4_K_M";
@@ -214,6 +219,12 @@ in
                 // lib.optionalAttrs (cfg.llm.baseUrl != null) {
                   HINDSIGHT_API_LLM_BASE_URL = cfg.llm.baseUrl;
                 }
+                // lib.optionalAttrs cfg.llm.keyless {
+                  # Hindsight won't start the openai provider without a key, even for a keyless
+                  # server. A real key in secretsFile wins: EnvironmentFile= overrides this.
+                  # tracking: kleinbem/nix-presets#326
+                  HINDSIGHT_API_LLM_API_KEY = "unused";
+                }
                 // lib.optionalAttrs cfg.requireApiKey {
                   HINDSIGHT_API_TENANT_EXTENSION = "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension";
                 }
@@ -250,6 +261,10 @@ in
           {
             assertion = !cfg.requireApiKey || cfg.secretsFile != null;
             message = "my.containers.hindsight.requireApiKey needs secretsFile with HINDSIGHT_API_TENANT_API_KEY.";
+          }
+          {
+            assertion = !cfg.llm.keyless || cfg.llm.baseUrl != null;
+            message = "my.containers.hindsight.llm.keyless needs llm.baseUrl pointing at the keyless server.";
           }
         ];
         my.backup.items = {

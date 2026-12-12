@@ -46,10 +46,20 @@ pkgs.testers.runNixOSTest {
           enable = true;
           ip = "10.85.99.10/24";
           secretsFile = "/etc/hindsight-test/env";
+          # Same provider and keyless base URL as the deployment, so startup runs its key
+          # check. Nothing listens there; the operations themselves use the mock.
           llm = {
-            provider = "mock";
-            model = "mock-model";
+            provider = "openai";
+            baseUrl = "http://127.0.0.1:9/v1";
+            model = "test-model";
+            keyless = true;
           };
+          environment = lib.genAttrs (map (op: "HINDSIGHT_API_${op}_LLM_PROVIDER") [
+            "RETAIN"
+            "REFLECT"
+            "CONSOLIDATION"
+            "MENTAL_MODEL_REFRESH"
+          ]) (_: "mock");
         };
       };
     };
@@ -119,12 +129,15 @@ pkgs.testers.runNixOSTest {
         init = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}'
         ready = '{"jsonrpc":"2.0","method":"notifications/initialized"}'
         tools = '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-        out = machine.succeed(
-            f"(printf '%s\\n%s\\n%s\\n' '{init}' '{ready}' '{tools}'; sleep 10)"
-            " | API_ACCESS_TOKEN=${apiKey} timeout 30 ${pkgs.mcp-proxy}/bin/mcp-proxy"
-            " --transport streamablehttp ${base}/mcp/test/ 2>/dev/null || true"
+        # Hold stdin open until the tools/list reply lands: closing it ends the session.
+        machine.succeed(
+            f"(printf '%s\\n%s\\n%s\\n' '{init}' '{ready}' '{tools}';"
+            " for _ in $(seq 60); do grep -q '\"id\":2' /tmp/mcp.out && break; sleep 1; done)"
+            " | API_ACCESS_TOKEN=${apiKey} timeout 90 ${pkgs.mcp-proxy}/bin/mcp-proxy"
+            " --transport streamablehttp ${base}/mcp/test/ > /tmp/mcp.out 2> /tmp/mcp.err || true"
         )
-        assert '"recall"' in out and '"retain"' in out, out
+        out = machine.succeed("cat /tmp/mcp.out")
+        assert '"recall"' in out and '"retain"' in out, out + machine.succeed("tail -20 /tmp/mcp.err")
 
     with subtest("memories survive a container restart"):
         machine.succeed("systemctl restart container@hindsight.service")
