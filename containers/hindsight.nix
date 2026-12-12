@@ -213,6 +213,9 @@ in
                 }
                 // lib.optionalAttrs (cfg.llm.baseUrl != null) {
                   HINDSIGHT_API_LLM_BASE_URL = cfg.llm.baseUrl;
+                  # Hindsight refuses to start the openai provider without a key, a local server
+                  # takes none. A real key in secretsFile wins: EnvironmentFile= overrides this.
+                  HINDSIGHT_API_LLM_API_KEY = "unused";
                 }
                 // lib.optionalAttrs cfg.requireApiKey {
                   HINDSIGHT_API_TENANT_EXTENSION = "hindsight_api.extensions.builtin.tenant:ApiKeyTenantExtension";
