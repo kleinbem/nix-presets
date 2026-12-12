@@ -75,7 +75,7 @@ in
       keyless = lib.mkOption {
         type = lib.types.bool;
         default = false;
-        description = "The LLM server at baseUrl takes no key: pass a placeholder so the provider starts.";
+        description = "The LLM server at baseUrl takes no key (the Orin mesh, for example): pass a placeholder so the provider starts.";
       };
       model = lib.mkOption {
         type = lib.types.str;
@@ -261,6 +261,10 @@ in
           {
             assertion = !cfg.requireApiKey || cfg.secretsFile != null;
             message = "my.containers.hindsight.requireApiKey needs secretsFile with HINDSIGHT_API_TENANT_API_KEY.";
+          }
+          {
+            assertion = !cfg.llm.keyless || cfg.llm.baseUrl != null;
+            message = "my.containers.hindsight.llm.keyless needs llm.baseUrl pointing at the keyless server.";
           }
         ];
         my.backup.items = {
