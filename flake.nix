@@ -313,6 +313,7 @@
               qdrant = import ./containers/qdrant.nix { inherit self; };
               ntfy = import ./containers/ntfy.nix { inherit self; };
               stalwart = import ./containers/stalwart.nix { inherit self; };
+              roundcube = import ./containers/roundcube.nix { inherit self; };
               authentik = import ./containers/authentik.nix { inherit self; };
               nextcloud = import ./containers/nextcloud.nix { inherit self; };
               playground = import ./containers/playground.nix { inherit self; };
