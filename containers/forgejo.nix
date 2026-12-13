@@ -285,11 +285,10 @@ in
                   "forgejo.service"
                   "forgejo-bootstrap.service"
                 ];
-                # A manual start needs the admin too, not only the boot order.
-                requires = [
-                  "forgejo.service"
-                  "forgejo-bootstrap.service"
-                ];
+                # wants, not requires: a failing Authentik step must not block
+                # mirroring; a missing admin still shows up as a 401.
+                requires = [ "forgejo.service" ];
+                wants = [ "forgejo-bootstrap.service" ];
                 path = [
                   pkgs.curl
                   pkgs.gnused
@@ -305,8 +304,14 @@ in
                   api=http://127.0.0.1:${toString cfg.port}/api/v1
                   # Credentials go through curl's stdin config, never argv.
                   # curl's config parser unescapes \ and " inside quoted values.
-                  cred=$(printf '%s:%s' ${lib.escapeShellArg cfg.admin.name} \
-                    "$(cat "$CREDENTIALS_DIRECTORY/admin-password")" | sed 's/[\\"]/\\&/g')
+                  pw=$(cat "$CREDENTIALS_DIRECTORY/admin-password")
+                  # A line break would end the curl config line early.
+                  case $pw in *$'\n'* | *$'\r'*)
+                    echo "admin password contains a line break" >&2
+                    exit 1
+                    ;;
+                  esac
+                  cred=$(printf '%s:%s' ${lib.escapeShellArg cfg.admin.name} "$pw" | sed 's/[\\"]/\\&/g')
                   fj() {
                     printf 'user = "%s"\n' "$cred" |
                       curl -sS --connect-timeout 15 --max-time 60 -K - -H 'Content-Type: application/json' "$@"
@@ -322,6 +327,10 @@ in
                       *) echo "$1: HTTP $code" >&2; exit 1 ;;
                     esac
                   }
+                  for _ in $(seq 60); do
+                    curl -sf -o /dev/null --max-time 5 "http://127.0.0.1:${toString cfg.port}/api/healthz" && break
+                    sleep 2
+                  done
                   failed=0
                   err=$(mktemp)
                   trap 'rm -f "$err"' EXIT
@@ -347,9 +356,15 @@ in
                         failed=1
                         break
                       fi
-                      for name in $(jq -r --argjson forks "$forks" \
+                      if ! names=$(jq -r --argjson forks "$forks" \
                         '.[] | select((.archived | not) and (.private | not) and ($forks or (.fork | not))) | .name' \
-                        <<<"$repos"); do
+                        <<<"$repos"); then
+                        echo "unexpected GitHub listing for $owner (page $page)" >&2
+                        failed=1
+                        break
+                      fi
+                      while IFS= read -r name; do
+                        [ -n "$name" ] || continue
                         ! exists "$api/repos/$owner/$name" || continue
                         # The migrate call clones synchronously, so it gets a longer cap.
                         fj --fail-with-body --max-time 1800 -X POST "$api/repos/migrate" -d "$(jq -n \
@@ -361,7 +376,7 @@ in
                           echo "failed to mirror $owner/$name: $(cat "$err")" >&2
                           failed=1
                         }
-                      done
+                      done <<<"$names"
                       # A short page is the last one.
                       [ "$(jq length <<<"$repos")" -eq 100 ] || break
                       page=$((page + 1))
