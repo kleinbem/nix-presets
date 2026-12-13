@@ -422,6 +422,7 @@
             # so it gets only the remote servers, as serverUrl: no local process.
             # Add a local one for a while with `agy mcp add`. Secrets are inlined,
             # hence mode 600; a missing or empty secret leaves that server out.
+            # jq and mv are separate commands so a failed read stops activation.
             jq = "${pkgs.jq}/bin/jq";
             trim = ''gsub("^\\s+|\\s+$"; "")'';
             antigravityRemote = lib.concatStrings [
@@ -432,7 +433,8 @@
                     ${jq} --rawfile tok ${lib.escapeShellArg tokenFile} \
                       --arg url ${lib.escapeShellArg "${lib.removeSuffix "/" url}/mcp/${bank}/"} \
                       '($tok | ${trim}) as $t | if $t == "" then . else .mcpServers.hindsight = {serverUrl: $url, headers: {Authorization: ("Bearer " + $t)}, disabled: true} end' \
-                      "$agJson" > "$agJson.new" && mv "$agJson.new" "$agJson"
+                      "$agJson" > "$agJson.new"
+                    mv "$agJson.new" "$agJson"
                   fi
                 ''
               ))
@@ -440,7 +442,8 @@
                 if [ -r ${lib.escapeShellArg config.modules.mcp.homeAssistant.urlFile} ]; then
                   ${jq} --rawfile url ${lib.escapeShellArg config.modules.mcp.homeAssistant.urlFile} \
                     '($url | ${trim}) as $u | if $u == "" then . else .mcpServers."home-assistant" = {serverUrl: $u, disabled: true} end' \
-                    "$agJson" > "$agJson.new" && mv "$agJson.new" "$agJson"
+                    "$agJson" > "$agJson.new"
+                  mv "$agJson.new" "$agJson"
                 fi
               '')
             ];
