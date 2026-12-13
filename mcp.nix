@@ -409,9 +409,9 @@
             mcpJson = pkgs.writeText "mcp_config.json" (builtins.toJSON mcpConfig);
 
             # Registered but off: agents use the CLIs first and a server is
-            # switched on per client when needed. Cline/Roo and Antigravity
-            # read `disabled`; Claude Code gets it through its project
-            # approvals below; Claude Desktop has no such key.
+            # switched on per client when needed. Cline/Roo read `disabled`;
+            # Claude Code gets it through its project approvals below; Claude
+            # Desktop has no such key; Antigravity gets its own list below.
             mcpJsonOff = pkgs.writeText "mcp_config.json" (
               builtins.toJSON {
                 mcpServers = lib.mapAttrs (_: server: server // { disabled = true; }) mcpConfig.mcpServers;
@@ -419,9 +419,9 @@
             );
             # Antigravity starts every listed server in every session, `disabled`
             # or not (agy 1.5.30; no-link: closed-source CLI, no public tracker),
-            # so the remote ones go in as serverUrl: no local mcp-proxy per
-            # session. Secrets are inlined, hence mode 600. A missing or empty
-            # secret keeps the stdio wrapper and its error message.
+            # so it gets only the remote servers, as serverUrl: no local process.
+            # Add a local one for a while with `agy mcp add`. Secrets are inlined,
+            # hence mode 600; a missing or empty secret leaves that server out.
             jq = "${pkgs.jq}/bin/jq";
             trim = ''gsub("^\\s+|\\s+$"; "")'';
             antigravityRemote = lib.concatStrings [
@@ -461,7 +461,7 @@
               umask 077
               agJson=$(mktemp)
               trap 'rm -f "$agJson" "$agJson.new"' EXIT
-              cat "${mcpJsonOff}" > "$agJson"
+              echo '{"mcpServers":{}}' > "$agJson"
               ${antigravityRemote}
               for dir in antigravity antigravity-ide config; do
                 # Staged next to the target so the mv is atomic for running sessions.
