@@ -283,7 +283,11 @@ in
                   "forgejo.service"
                   "forgejo-bootstrap.service"
                 ];
-                requires = [ "forgejo.service" ];
+                # A manual start needs the admin too, not only the boot order.
+                requires = [
+                  "forgejo.service"
+                  "forgejo-bootstrap.service"
+                ];
                 path = [
                   pkgs.curl
                   pkgs.gnused
@@ -303,7 +307,7 @@ in
                     "$(cat "$CREDENTIALS_DIRECTORY/admin-password")" | sed 's/[\\"]/\\&/g')
                   fj() {
                     printf 'user = "%s"\n' "$cred" |
-                      curl -sS -K - -H 'Content-Type: application/json' "$@"
+                      curl -sS --connect-timeout 15 --max-time 60 -K - -H 'Content-Type: application/json' "$@"
                   }
                   status() { fj -o /dev/null -w '%{http_code}' "$@" || true; }
                   # 200 means it exists, 404 that it doesn't; anything else is an error.
@@ -317,29 +321,41 @@ in
                     esac
                   }
                   failed=0
+                  err=$(mktemp)
+                  trap 'rm -f "$err"' EXIT
                   forks=${lib.boolToString mirrorCfg.includeForks}
                   for owner in ${lib.escapeShellArgs mirrorCfg.owners}; do
+                    # A failing owner is reported at the end, not fatal for the others.
                     if ! exists "$api/orgs/$owner"; then
-                      fj -f -X POST "$api/orgs" \
-                        -d "$(jq -n --arg o "$owner" '{username: $o, visibility: "private"}')" >/dev/null
+                      if ! fj --fail-with-body -X POST "$api/orgs" \
+                        -d "$(jq -n --arg o "$owner" '{username: $o, visibility: "private"}')" >"$err" 2>&1; then
+                        echo "failed to create org $owner: $(cat "$err")" >&2
+                        failed=1
+                        continue
+                      fi
                       echo "created org $owner"
                     fi
                     page=1
                     while :; do
-                      repos=$(curl -fsS -H 'Accept: application/vnd.github+json' \
-                        "${mirrorCfg.apiUrl}/users/$owner/repos?per_page=100&type=owner&page=$page")
+                      if ! repos=$(curl -fsS --connect-timeout 15 --max-time 60 \
+                        -H 'Accept: application/vnd.github+json' \
+                        "${mirrorCfg.apiUrl}/users/$owner/repos?per_page=100&type=owner&page=$page"); then
+                        echo "failed to list GitHub repos of $owner (page $page)" >&2
+                        failed=1
+                        break
+                      fi
                       for name in $(jq -r --argjson forks "$forks" \
                         '.[] | select((.archived | not) and (.private | not) and ($forks or (.fork | not))) | .name' \
                         <<<"$repos"); do
                         ! exists "$api/repos/$owner/$name" || continue
-                        # One failed migration must not stop the repos after it.
-                        fj -f -X POST "$api/repos/migrate" -d "$(jq -n \
+                        # The migrate call clones synchronously, so it gets a longer cap.
+                        fj --fail-with-body --max-time 1800 -X POST "$api/repos/migrate" -d "$(jq -n \
                           --arg url "${mirrorCfg.cloneBase}/$owner/$name.git" \
                           --arg owner "$owner" --arg name "$name" --arg every ${lib.escapeShellArg mirrorCfg.interval} \
                           '{clone_addr: $url, repo_owner: $owner, repo_name: $name, mirror: true,
-                            mirror_interval: $every, private: true, service: "git"}')" >/dev/null &&
+                            mirror_interval: $every, private: true, service: "git"}')" >"$err" 2>&1 &&
                           echo "mirroring $owner/$name" || {
-                          echo "failed to mirror $owner/$name" >&2
+                          echo "failed to mirror $owner/$name: $(cat "$err")" >&2
                           failed=1
                         }
                       done
