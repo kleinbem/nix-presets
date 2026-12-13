@@ -238,6 +238,8 @@ in
                 };
                 serviceConfig = {
                   Type = "oneshot";
+                  # Stays active, so the mirror job's requires doesn't rerun it daily.
+                  RemainAfterExit = true;
                   # add-oauth fetches Authentik's discovery document, so keep
                   # trying while Authentik is down or still starting.
                   Restart = "on-failure";
@@ -354,7 +356,7 @@ in
                           --arg url "${mirrorCfg.cloneBase}/$owner/$name.git" \
                           --arg owner "$owner" --arg name "$name" --arg every ${lib.escapeShellArg mirrorCfg.interval} \
                           '{clone_addr: $url, repo_owner: $owner, repo_name: $name, mirror: true,
-                            mirror_interval: $every, private: true, service: "git"}')" >"$err" 2>&1 &&
+                            mirror_interval: $every, lfs: true, private: true, service: "git"}')" >"$err" 2>&1 &&
                           echo "mirroring $owner/$name" || {
                           echo "failed to mirror $owner/$name: $(cat "$err")" >&2
                           failed=1

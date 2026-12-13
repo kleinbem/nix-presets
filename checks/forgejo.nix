@@ -129,7 +129,7 @@ pkgs.testers.runNixOSTest {
     try:
         machine.wait_until_succeeds(
             "nixos-container run forgejo -- systemctl show -p ActiveState,Result forgejo-bootstrap.service"
-            " | tr '\\n' ' ' | grep -q 'Result=success ActiveState=inactive\\|ActiveState=inactive Result=success'",
+            " | tr '\\n' ' ' | grep -q 'Result=success ActiveState=active\\|ActiveState=active Result=success'",
             timeout=timedelta(minutes=2),
         )
     finally:
