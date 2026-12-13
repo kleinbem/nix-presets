@@ -126,7 +126,7 @@
       tokenFile = lib.mkOption {
         type = lib.types.str;
         default = "/run/secrets/hindsight_api_key";
-        description = "File holding the API key, read at launch so it never lands in mcp_config.json.";
+        description = "File holding the API key: read at launch by the stdio wrapper, inlined into Antigravity's mode-600 mcp_config.json.";
       };
     };
     homeAssistant = {
@@ -138,8 +138,8 @@
           container (ha_mcp_tools custom component, nix-presets
           containers/home-assistant.nix) into every stdio MCP client here
           via mcp-proxy. The connect URL is the credential (HA-MCP "Secret
-          URL" mode), so it is read at launch from `urlFile`, never written
-          into the world-readable mcp_config.json copies.
+          URL" mode): stdio clients read it at launch from `urlFile`;
+          Antigravity gets it inlined into its mode-600 mcp_config.json.
         '';
       };
       urlFile = lib.mkOption {
@@ -417,6 +417,33 @@
                 mcpServers = lib.mapAttrs (_: server: server // { disabled = true; }) mcpConfig.mcpServers;
               }
             );
+            # Antigravity starts every listed server in every session, `disabled`
+            # or not (agy 1.5.30; no-link: closed-source CLI, no public tracker),
+            # so the remote ones go in as serverUrl: no local mcp-proxy per
+            # session. Secrets are inlined, hence mode 600. A missing or empty
+            # secret keeps the stdio wrapper and its error message.
+            jq = "${pkgs.jq}/bin/jq";
+            trim = ''gsub("^\\s+|\\s+$"; "")'';
+            antigravityRemote = lib.concatStrings [
+              (lib.optionalString config.modules.mcp.hindsight.enable (
+                with config.modules.mcp.hindsight;
+                ''
+                  if [ -r ${lib.escapeShellArg tokenFile} ]; then
+                    ${jq} --rawfile tok ${lib.escapeShellArg tokenFile} \
+                      --arg url ${lib.escapeShellArg "${lib.removeSuffix "/" url}/mcp/${bank}/"} \
+                      '($tok | ${trim}) as $t | if $t == "" then . else .mcpServers.hindsight = {serverUrl: $url, headers: {Authorization: ("Bearer " + $t)}, disabled: true} end' \
+                      "$agJson" > "$agJson.new" && mv "$agJson.new" "$agJson"
+                  fi
+                ''
+              ))
+              (lib.optionalString config.modules.mcp.homeAssistant.enable ''
+                if [ -r ${lib.escapeShellArg config.modules.mcp.homeAssistant.urlFile} ]; then
+                  ${jq} --rawfile url ${lib.escapeShellArg config.modules.mcp.homeAssistant.urlFile} \
+                    '($url | ${trim}) as $u | if $u == "" then . else .mcpServers."home-assistant" = {serverUrl: $u, disabled: true} end' \
+                    "$agJson" > "$agJson.new" && mv "$agJson.new" "$agJson"
+                fi
+              '')
+            ];
             mcpNames = builtins.toJSON (lib.attrNames config.modules.mcp.servers);
             claudeLocal = "${config.home.homeDirectory}/Develop/github.com/kleinbem/nix/.claude/settings.local.json";
           in
@@ -430,14 +457,19 @@
             mkdir -p "${config.home.homeDirectory}/.config/cursor/data/User/globalStorage/rooveterinaryinc.roo-cline/settings"
             mkdir -p "${config.home.homeDirectory}/.config/windsurf/data/User/globalStorage/rooveterinaryinc.roo-cline/settings"
 
-            cp -f "${mcpJsonOff}" "${config.home.homeDirectory}/.gemini/antigravity/mcp_config.json"
-            chmod 644 "${config.home.homeDirectory}/.gemini/antigravity/mcp_config.json"
-
-            cp -f "${mcpJsonOff}" "${config.home.homeDirectory}/.gemini/antigravity-ide/mcp_config.json"
-            chmod 644 "${config.home.homeDirectory}/.gemini/antigravity-ide/mcp_config.json"
-
-            cp -f "${mcpJsonOff}" "${config.home.homeDirectory}/.gemini/config/mcp_config.json"
-            chmod 644 "${config.home.homeDirectory}/.gemini/config/mcp_config.json"
+            (
+              umask 077
+              agJson=$(mktemp)
+              trap 'rm -f "$agJson" "$agJson.new"' EXIT
+              cat "${mcpJsonOff}" > "$agJson"
+              ${antigravityRemote}
+              for dir in antigravity antigravity-ide config; do
+                # Staged next to the target so the mv is atomic for running sessions.
+                target="${config.home.homeDirectory}/.gemini/$dir/mcp_config.json"
+                install -m 600 "$agJson" "$target.tmp"
+                mv -f "$target.tmp" "$target"
+              done
+            )
 
             # Remove dangling symlink if sops previously owned it
             rm -f "${config.home.homeDirectory}/.config/Claude/claude_desktop_config.json"
