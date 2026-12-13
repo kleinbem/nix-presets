@@ -326,7 +326,8 @@ in
                   forks=${lib.boolToString mirrorCfg.includeForks}
                   for owner in ${lib.escapeShellArgs mirrorCfg.owners}; do
                     # A failing owner is reported at the end, not fatal for the others.
-                    if ! exists "$api/orgs/$owner"; then
+                    # Users and orgs share one namespace: an existing user owns the mirrors.
+                    if ! exists "$api/users/$owner"; then
                       if ! fj --fail-with-body -X POST "$api/orgs" \
                         -d "$(jq -n --arg o "$owner" '{username: $o, visibility: "private"}')" >"$err" 2>&1; then
                         echo "failed to create org $owner: $(cat "$err")" >&2
