@@ -372,6 +372,9 @@ in
                           --arg owner "$owner" --arg name "$name" --arg every ${lib.escapeShellArg mirrorCfg.interval} \
                           '{clone_addr: $url, repo_owner: $owner, repo_name: $name, mirror: true,
                             mirror_interval: $every, lfs: true, private: true, service: "git"}')" >"$err" 2>&1 &&
+                          # Backups only: a runner must never execute a mirror's workflows.
+                          fj --fail-with-body -X PATCH "$api/repos/$owner/$name" \
+                            -d '{"has_actions": false}' >"$err" 2>&1 &&
                           echo "mirroring $owner/$name" || {
                           echo "failed to mirror $owner/$name: $(cat "$err")" >&2
                           failed=1

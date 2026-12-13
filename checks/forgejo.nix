@@ -165,6 +165,7 @@ pkgs.testers.runNixOSTest {
             f"{api}/repos/kleinbem/demo | grep -q '\"empty\":false'", timeout=timedelta(minutes=2)
         )
         machine.succeed(f"{api}/repos/kleinbem/demo | grep -q '\"private\":true'")
+        machine.succeed(f"{api}/repos/kleinbem/demo | grep -q '\"has_actions\":false'")
         machine.fail("curl -sf http://10.85.99.10:3000/api/v1/repos/kleinbem/demo")
         machine.fail(f"{api}/repos/kleinbem/forked")
         machine.fail(f"{api}/repos/kleinbem/old")
