@@ -217,127 +217,148 @@ in
             # `runuser -u forgejo -- forgejo --work-path /var/lib/forgejo admin user list`.
             environment.systemPackages = [ config.services.forgejo.package ];
 
-            # Creates the admin and the Authentik login source the NixOS module
-            # leaves to the CLI. Idempotent: reruns update, never duplicate.
-            systemd.services.forgejo-bootstrap = lib.mkIf (hasAdmin || hasOidc) {
-              description = "Forgejo admin user and Authentik login source";
-              after = [ "forgejo.service" ];
-              requires = [ "forgejo.service" ];
-              wantedBy = [ "multi-user.target" ];
-              path = [
-                config.services.forgejo.package
-                pkgs.gawk
-                pkgs.gnugrep
-              ];
-              environment = {
-                USER = "forgejo";
-                HOME = "/var/lib/forgejo";
-                FORGEJO_WORK_DIR = "/var/lib/forgejo";
-                FORGEJO_CUSTOM = "/var/lib/forgejo/custom";
+            systemd = {
+              # Creates the admin and the Authentik login source the NixOS module
+              # leaves to the CLI. Idempotent: reruns update, never duplicate.
+              services.forgejo-bootstrap = lib.mkIf (hasAdmin || hasOidc) {
+                description = "Forgejo admin user and Authentik login source";
+                after = [ "forgejo.service" ];
+                requires = [ "forgejo.service" ];
+                wantedBy = [ "multi-user.target" ];
+                path = [
+                  config.services.forgejo.package
+                  pkgs.gawk
+                  pkgs.gnugrep
+                ];
+                environment = {
+                  USER = "forgejo";
+                  HOME = "/var/lib/forgejo";
+                  FORGEJO_WORK_DIR = "/var/lib/forgejo";
+                  FORGEJO_CUSTOM = "/var/lib/forgejo/custom";
+                };
+                serviceConfig = {
+                  Type = "oneshot";
+                  # add-oauth fetches Authentik's discovery document, so keep
+                  # trying while Authentik is down or still starting.
+                  Restart = "on-failure";
+                  RestartSec = "30s";
+                  User = "forgejo";
+                  Group = "forgejo";
+                  WorkingDirectory = "/var/lib/forgejo";
+                };
+                script =
+                  lib.optionalString hasAdmin ''
+                    if ! forgejo admin user list --admin | awk 'NR>1 {print $2}' | grep -qx ${lib.escapeShellArg cfg.admin.name}; then
+                      forgejo admin user create --admin \
+                        --username ${lib.escapeShellArg cfg.admin.name} \
+                        --email ${lib.escapeShellArg cfg.admin.email} \
+                        --password "$(cat ${adminPasswordPath})" \
+                        --must-change-password=false
+                    fi
+                  ''
+                  + lib.optionalString hasOidc ''
+                    args=(
+                      --name authentik
+                      --provider openidConnect
+                      --key ${lib.escapeShellArg cfg.oidc.clientId}
+                      --secret "$(cat ${oidcSecretPath})"
+                      --auto-discover-url ${lib.escapeShellArg cfg.oidc.issuerUrl}
+                      --skip-local-2fa
+                    )
+                    for s in ${lib.escapeShellArgs cfg.oidc.scopes}; do args+=(--scopes "$s"); done
+                    id=$(forgejo admin auth list | awk '$2 == "authentik" {print $1}')
+                    if [ -n "$id" ]; then
+                      forgejo admin auth update-oauth --id "$id" "''${args[@]}"
+                    else
+                      forgejo admin auth add-oauth "''${args[@]}"
+                    fi
+                  '';
               };
-              serviceConfig = {
-                Type = "oneshot";
-                # add-oauth fetches Authentik's discovery document, so keep
-                # trying while Authentik is down or still starting.
-                Restart = "on-failure";
-                RestartSec = "30s";
-                User = "forgejo";
-                Group = "forgejo";
-                WorkingDirectory = "/var/lib/forgejo";
-              };
-              script =
-                lib.optionalString hasAdmin ''
-                  if ! forgejo admin user list --admin | awk 'NR>1 {print $2}' | grep -qx ${lib.escapeShellArg cfg.admin.name}; then
-                    forgejo admin user create --admin \
-                      --username ${lib.escapeShellArg cfg.admin.name} \
-                      --email ${lib.escapeShellArg cfg.admin.email} \
-                      --password "$(cat ${adminPasswordPath})" \
-                      --must-change-password=false
-                  fi
-                ''
-                + lib.optionalString hasOidc ''
-                  args=(
-                    --name authentik
-                    --provider openidConnect
-                    --key ${lib.escapeShellArg cfg.oidc.clientId}
-                    --secret "$(cat ${oidcSecretPath})"
-                    --auto-discover-url ${lib.escapeShellArg cfg.oidc.issuerUrl}
-                    --skip-local-2fa
-                  )
-                  for s in ${lib.escapeShellArgs cfg.oidc.scopes}; do args+=(--scopes "$s"); done
-                  id=$(forgejo admin auth list | awk '$2 == "authentik" {print $1}')
-                  if [ -n "$id" ]; then
-                    forgejo admin auth update-oauth --id "$id" "''${args[@]}"
-                  else
-                    forgejo admin auth add-oauth "''${args[@]}"
-                  fi
-                '';
-            };
 
-            # Adds a pull mirror for every repo of the owners that has none yet.
-            # Existing mirrors are left alone: Forgejo syncs them itself.
-            systemd.services.forgejo-github-mirrors = lib.mkIf hasMirrors {
-              description = "Add Forgejo pull mirrors for new GitHub repos";
-              after = [
-                "forgejo.service"
-                "forgejo-bootstrap.service"
-              ];
-              requires = [ "forgejo.service" ];
-              path = [
-                pkgs.curl
-                pkgs.jq
-              ];
-              serviceConfig = {
-                Type = "oneshot";
-                DynamicUser = true;
-                LoadCredential = "admin-password:${adminPasswordPath}";
-              };
-              script = ''
-                set -euo pipefail
-                api=http://127.0.0.1:${toString cfg.port}/api/v1
-                # Credentials go through curl's stdin config, never argv.
-                fj() {
-                  printf 'user = "%s:%s"\n' ${lib.escapeShellArg cfg.admin.name} \
-                    "$(cat "$CREDENTIALS_DIRECTORY/admin-password")" |
-                    curl -sS -K - -H 'Content-Type: application/json' "$@"
-                }
-                status() { fj -o /dev/null -w '%{http_code}' "$@"; }
-                forks=${lib.boolToString mirrorCfg.includeForks}
-                for owner in ${lib.escapeShellArgs mirrorCfg.owners}; do
-                  if [ "$(status "$api/orgs/$owner")" = 404 ]; then
-                    fj -f -X POST "$api/orgs" \
-                      -d "$(jq -n --arg o "$owner" '{username: $o, visibility: "private"}')" >/dev/null
-                    echo "created org $owner"
-                  fi
-                  page=1
-                  while :; do
-                    repos=$(curl -fsS -H 'Accept: application/vnd.github+json' \
-                      "${mirrorCfg.apiUrl}/users/$owner/repos?per_page=100&type=owner&page=$page")
-                    for name in $(jq -r --argjson forks "$forks" \
-                      '.[] | select((.archived | not) and (.private | not) and ($forks or (.fork | not))) | .name' \
-                      <<<"$repos"); do
-                      [ "$(status "$api/repos/$owner/$name")" = 404 ] || continue
-                      fj -f -X POST "$api/repos/migrate" -d "$(jq -n \
-                        --arg url "${mirrorCfg.cloneBase}/$owner/$name.git" \
-                        --arg owner "$owner" --arg name "$name" --arg every ${lib.escapeShellArg mirrorCfg.interval} \
-                        '{clone_addr: $url, repo_owner: $owner, repo_name: $name, mirror: true,
-                          mirror_interval: $every, private: true, service: "git"}')" >/dev/null
-                      echo "mirroring $owner/$name"
+              # Adds a pull mirror for every repo of the owners that has none yet.
+              # Existing mirrors are left alone: Forgejo syncs them itself.
+              services.forgejo-github-mirrors = lib.mkIf hasMirrors {
+                description = "Add Forgejo pull mirrors for new GitHub repos";
+                after = [
+                  "forgejo.service"
+                  "forgejo-bootstrap.service"
+                ];
+                requires = [ "forgejo.service" ];
+                path = [
+                  pkgs.curl
+                  pkgs.gnused
+                  pkgs.jq
+                ];
+                serviceConfig = {
+                  Type = "oneshot";
+                  DynamicUser = true;
+                  LoadCredential = "admin-password:${adminPasswordPath}";
+                };
+                script = ''
+                  set -euo pipefail
+                  api=http://127.0.0.1:${toString cfg.port}/api/v1
+                  # Credentials go through curl's stdin config, never argv.
+                  # curl's config parser unescapes \ and " inside quoted values.
+                  cred=$(printf '%s:%s' ${lib.escapeShellArg cfg.admin.name} \
+                    "$(cat "$CREDENTIALS_DIRECTORY/admin-password")" | sed 's/[\\"]/\\&/g')
+                  fj() {
+                    printf 'user = "%s"\n' "$cred" |
+                      curl -sS -K - -H 'Content-Type: application/json' "$@"
+                  }
+                  status() { fj -o /dev/null -w '%{http_code}' "$@" || true; }
+                  # 200 means it exists, 404 that it doesn't; anything else is an error.
+                  exists() {
+                    local code
+                    code=$(status "$1")
+                    case $code in
+                      200) return 0 ;;
+                      404) return 1 ;;
+                      *) echo "$1: HTTP $code" >&2; exit 1 ;;
+                    esac
+                  }
+                  failed=0
+                  forks=${lib.boolToString mirrorCfg.includeForks}
+                  for owner in ${lib.escapeShellArgs mirrorCfg.owners}; do
+                    if ! exists "$api/orgs/$owner"; then
+                      fj -f -X POST "$api/orgs" \
+                        -d "$(jq -n --arg o "$owner" '{username: $o, visibility: "private"}')" >/dev/null
+                      echo "created org $owner"
+                    fi
+                    page=1
+                    while :; do
+                      repos=$(curl -fsS -H 'Accept: application/vnd.github+json' \
+                        "${mirrorCfg.apiUrl}/users/$owner/repos?per_page=100&type=owner&page=$page")
+                      for name in $(jq -r --argjson forks "$forks" \
+                        '.[] | select((.archived | not) and (.private | not) and ($forks or (.fork | not))) | .name' \
+                        <<<"$repos"); do
+                        ! exists "$api/repos/$owner/$name" || continue
+                        # One failed migration must not stop the repos after it.
+                        fj -f -X POST "$api/repos/migrate" -d "$(jq -n \
+                          --arg url "${mirrorCfg.cloneBase}/$owner/$name.git" \
+                          --arg owner "$owner" --arg name "$name" --arg every ${lib.escapeShellArg mirrorCfg.interval} \
+                          '{clone_addr: $url, repo_owner: $owner, repo_name: $name, mirror: true,
+                            mirror_interval: $every, private: true, service: "git"}')" >/dev/null &&
+                          echo "mirroring $owner/$name" || {
+                          echo "failed to mirror $owner/$name" >&2
+                          failed=1
+                        }
+                      done
+                      # A short page is the last one.
+                      [ "$(jq length <<<"$repos")" -eq 100 ] || break
+                      page=$((page + 1))
                     done
-                    # A short page is the last one.
-                    [ "$(jq length <<<"$repos")" -eq 100 ] || break
-                    page=$((page + 1))
                   done
-                done
-              '';
-            };
+                  exit "$failed"
+                '';
+              };
 
-            systemd.timers.forgejo-github-mirrors = lib.mkIf hasMirrors {
-              wantedBy = [ "timers.target" ];
-              timerConfig = {
-                OnBootSec = "5min";
-                OnCalendar = "daily";
-                RandomizedDelaySec = "1h";
+              timers.forgejo-github-mirrors = lib.mkIf hasMirrors {
+                wantedBy = [ "timers.target" ];
+                timerConfig = {
+                  OnBootSec = "5min";
+                  OnCalendar = "daily";
+                  RandomizedDelaySec = "1h";
+                };
               };
             };
 
