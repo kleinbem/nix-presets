@@ -418,9 +418,10 @@
               }
             );
             # Antigravity starts every listed server in every session, `disabled`
-            # or not (agy 1.5.30), so the remote ones go in as serverUrl: no
-            # local mcp-proxy per session. Secrets are inlined, hence mode 600.
-            # A missing secret keeps the stdio wrapper and its error message.
+            # or not (agy 1.5.30; no-link: closed-source CLI, no public tracker),
+            # so the remote ones go in as serverUrl: no local mcp-proxy per
+            # session. Secrets are inlined, hence mode 600. A missing or empty
+            # secret keeps the stdio wrapper and its error message.
             jq = "${pkgs.jq}/bin/jq";
             trim = ''gsub("^\\s+|\\s+$"; "")'';
             antigravityRemote = lib.concatStrings [
@@ -429,8 +430,8 @@
                 ''
                   if [ -r ${lib.escapeShellArg tokenFile} ]; then
                     ${jq} --rawfile tok ${lib.escapeShellArg tokenFile} \
-                      --arg url ${lib.escapeShellArg "${url}/mcp/${bank}/"} \
-                      '.mcpServers.hindsight = {serverUrl: $url, headers: {Authorization: ("Bearer " + ($tok | ${trim}))}, disabled: true}' \
+                      --arg url ${lib.escapeShellArg "${lib.removeSuffix "/" url}/mcp/${bank}/"} \
+                      '($tok | ${trim}) as $t | if $t == "" then . else .mcpServers.hindsight = {serverUrl: $url, headers: {Authorization: ("Bearer " + $t)}, disabled: true} end' \
                       "$agJson" > "$agJson.new" && mv "$agJson.new" "$agJson"
                   fi
                 ''
@@ -438,7 +439,7 @@
               (lib.optionalString config.modules.mcp.homeAssistant.enable ''
                 if [ -r ${lib.escapeShellArg config.modules.mcp.homeAssistant.urlFile} ]; then
                   ${jq} --rawfile url ${lib.escapeShellArg config.modules.mcp.homeAssistant.urlFile} \
-                    '.mcpServers."home-assistant" = {serverUrl: ($url | ${trim}), disabled: true}' \
+                    '($url | ${trim}) as $u | if $u == "" then . else .mcpServers."home-assistant" = {serverUrl: $u, disabled: true} end' \
                     "$agJson" > "$agJson.new" && mv "$agJson.new" "$agJson"
                 fi
               '')
@@ -459,12 +460,12 @@
             (
               umask 077
               agJson=$(mktemp)
+              trap 'rm -f "$agJson" "$agJson.new"' EXIT
               cat "${mcpJsonOff}" > "$agJson"
               ${antigravityRemote}
               for dir in antigravity antigravity-ide config; do
                 install -m 600 "$agJson" "${config.home.homeDirectory}/.gemini/$dir/mcp_config.json"
               done
-              rm -f "$agJson" "$agJson.new"
             )
 
             # Remove dangling symlink if sops previously owned it
