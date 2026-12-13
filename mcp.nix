@@ -464,7 +464,10 @@
               cat "${mcpJsonOff}" > "$agJson"
               ${antigravityRemote}
               for dir in antigravity antigravity-ide config; do
-                install -m 600 "$agJson" "${config.home.homeDirectory}/.gemini/$dir/mcp_config.json"
+                # Staged next to the target so the mv is atomic for running sessions.
+                target="${config.home.homeDirectory}/.gemini/$dir/mcp_config.json"
+                install -m 600 "$agJson" "$target.tmp"
+                mv -f "$target.tmp" "$target"
               done
             )
 
