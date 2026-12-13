@@ -365,20 +365,26 @@ in
                       fi
                       while IFS= read -r name; do
                         [ -n "$name" ] || continue
-                        ! exists "$api/repos/$owner/$name" || continue
-                        # The migrate call clones synchronously, so it gets a longer cap.
-                        fj --fail-with-body --max-time 1800 -X POST "$api/repos/migrate" -d "$(jq -n \
-                          --arg url "${mirrorCfg.cloneBase}/$owner/$name.git" \
-                          --arg owner "$owner" --arg name "$name" --arg every ${lib.escapeShellArg mirrorCfg.interval} \
-                          '{clone_addr: $url, repo_owner: $owner, repo_name: $name, mirror: true,
-                            mirror_interval: $every, lfs: true, private: true, service: "git"}')" >"$err" 2>&1 &&
-                          # Backups only: a runner must never execute a mirror's workflows.
-                          fj --fail-with-body -X PATCH "$api/repos/$owner/$name" \
-                            -d '{"has_actions": false}' >"$err" 2>&1 &&
-                          echo "mirroring $owner/$name" || {
-                          echo "failed to mirror $owner/$name: $(cat "$err")" >&2
+                        if ! exists "$api/repos/$owner/$name"; then
+                          # The migrate call clones synchronously, so it gets a longer cap.
+                          if ! fj --fail-with-body --max-time 1800 -X POST "$api/repos/migrate" -d "$(jq -n \
+                            --arg url "${mirrorCfg.cloneBase}/$owner/$name.git" \
+                            --arg owner "$owner" --arg name "$name" --arg every ${lib.escapeShellArg mirrorCfg.interval} \
+                            '{clone_addr: $url, repo_owner: $owner, repo_name: $name, mirror: true,
+                              mirror_interval: $every, lfs: true, private: true, service: "git"}')" >"$err" 2>&1; then
+                            echo "failed to mirror $owner/$name: $(cat "$err")" >&2
+                            failed=1
+                            continue
+                          fi
+                          echo "mirroring $owner/$name"
+                        fi
+                        # Every run, so a failed earlier attempt gets repaired: backups only,
+                        # a runner must never execute a mirror's workflows.
+                        if ! fj --fail-with-body -X PATCH "$api/repos/$owner/$name" \
+                          -d '{"has_actions": false}' >"$err" 2>&1; then
+                          echo "failed to disable Actions on $owner/$name: $(cat "$err")" >&2
                           failed=1
-                        }
+                        fi
                       done <<<"$names"
                       # A short page is the last one.
                       [ "$(jq length <<<"$repos")" -eq 100 ] || break
