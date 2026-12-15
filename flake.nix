@@ -196,6 +196,11 @@
                 module = self.nixosModules.hindsight;
               };
 
+              node-red = import ./checks/node-red.nix {
+                inherit pkgs;
+                module = self.nixosModules.node-red;
+              };
+
               dashboard-foyer = import ./checks/dashboard-foyer.nix {
                 inherit pkgs;
                 module = self.nixosModules.dashboard-foyer;
@@ -340,6 +345,7 @@
 
               home-assistant = import ./containers/home-assistant.nix { inherit self; };
               music-assistant = import ./containers/music-assistant.nix { inherit self; };
+              node-red = import ./containers/node-red.nix { inherit self; };
               syncthing = import ./containers/syncthing.nix { inherit self; };
               backup = import ./containers/backup.nix { inherit self; };
               # Host-level backup engine + `my.backup` interface (supersedes the
