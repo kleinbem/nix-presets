@@ -8,11 +8,7 @@
 let
   cfg = config.my.containers.dashboard;
 
-  foyerPkg =
-    if inputs ? foyer && inputs.foyer ? packages then
-      inputs.foyer.packages.${pkgs.system}.default
-    else
-      pkgs.foyer or (pkgs.writeShellScriptBin "foyer" "echo 'foyer package not provided' && exit 1");
+  foyerPkg = inputs.foyer.packages.${pkgs.system}.default;
 
   hasConfigFile = cfg.configFile != null;
   hasFeedDir = cfg.feedDir != null;
@@ -67,37 +63,16 @@ in
       name = "dashboard-foyer";
       inherit cfg;
       innerConfig = {
-        services.caddy = {
+        # Caddy recipe (SPA fallback, /config.json, /feed/, Gatus proxy): Foyer's own module.
+        imports = [ inputs.foyer.nixosModules.default ];
+
+        services.foyer = {
           enable = true;
-          virtualHosts.":8082" = {
-            extraConfig =
-              lib.optionalString hasConfigFile ''
-                handle /config.json {
-                  root * ${configDir}
-                  header Cache-Control no-cache
-                  file_server
-                }
-              ''
-              + lib.optionalString hasFeedDir ''
-                handle_path /feed/* {
-                  root * ${feedDir}
-                  header Cache-Control no-cache
-                  file_server
-                }
-              ''
-              + lib.optionalString (cfg.gatusUrl != null) ''
-                handle /api/v1/endpoints/statuses {
-                  reverse_proxy ${cfg.gatusUrl}
-                }
-              ''
-              + ''
-                handle {
-                  root * ${foyerPkg}
-                  try_files {path} {path}/ /200.html
-                  file_server
-                }
-              '';
-          };
+          package = foyerPkg;
+          virtualHost = ":8082";
+          configFile = if hasConfigFile then "${configDir}/config.json" else null;
+          feedDir = if hasFeedDir then feedDir else null;
+          inherit (cfg) gatusUrl;
         };
 
         networking.firewall.allowedTCPPorts = [ 8082 ];
