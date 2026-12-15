@@ -89,9 +89,16 @@ in
             description = "Revue AI Code Review Daemon";
             wantedBy = [ "multi-user.target" ];
             after = [ "network.target" ];
+            # Same tools as revue's own NixOS module: git and jj fetch the PR tree,
+            # openssl signs the GitHub App token.
+            path = [
+              pkgs.git
+              pkgs.jujutsu
+              pkgs.bash
+              pkgs.openssl
+            ];
             environment = {
               MESH_LLM_URL = cfg.meshLlmUrl;
-              REVUE_MESH_LLM_URL = cfg.meshLlmUrl;
             }
             // lib.optionalAttrs (cfg.databaseUrl != null) {
               DATABASE_URL = cfg.databaseUrl;
