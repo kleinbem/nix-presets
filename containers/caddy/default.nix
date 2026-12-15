@@ -44,7 +44,8 @@ in
         its own inventory -- this preset has no inventory of its own. See
         helpers.nix's genVHosts for the fields read per entry (ip, port,
         externalPort, domain, extraDomains, mtls, secure, auth,
-        authExcludePaths, maintenance).
+        authExcludePaths, authBearerPaths, maintenance). Note: authExcludePaths
+        and authBearerPaths are not supported on SPA nodes (`spa` set).
       '';
     };
     authUpstream = lib.mkOption {
@@ -140,7 +141,7 @@ in
               package = lib.mkIf acmeDns (
                 pkgs.caddy.withPlugins {
                   plugins = [ "github.com/caddy-dns/cloudflare@v0.2.4" ];
-                  hash = "sha256-QSiwKqKvSxhksWBF4/MlBOpyXba5xOQ2sRwA0R7399E=";
+                  hash = "sha256-rpvV/CHi6aqTqJbMtoSDuOUIENkhOdXwbOiXtOkJEmw=";
                 }
               );
 

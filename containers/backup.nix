@@ -78,6 +78,9 @@ in
           # this one fixed parent instead.
           paths = [ "/mnt/backup-targets" ];
 
+          # Honour CACHEDIR.TAG (written automatically by Cargo and many cache dirs).
+          extraBackupArgs = [ "--exclude-caches" ];
+
           exclude = [
             # Cache & Temporary
             "**/.cache"
@@ -89,12 +92,40 @@ in
             "**/OneDrive"
             "**/Cloud"
 
-            # Development
+            # Development & Re-downloadable Toolchain / Registry Caches
             "**/node_modules"
             "**/target"
             "**/result"
             "**/__pycache__"
             "**/.venv"
+            "**/.cargo/registry"
+            "**/.cargo/git"
+            "**/.rustup"
+            "**/.gradle/caches"
+            "**/.gradle/wrapper/dists"
+            "**/.bun/install/cache"
+            "**/.yarn/cache"
+            "**/go/pkg"
+            "**/.local/share/containers/storage/overlay"
+            "**/.local/share/containers/storage/overlay-images"
+            "**/.local/share/containers/storage/overlay-layers"
+            "**/.local/share/containers/storage/vfs"
+            "**/.local/share/containers/storage/vfs-images"
+            "**/.local/share/containers/storage/vfs-layers"
+            "**/.local/share/containers/cache"
+            "**/.local/share/pnpm/store"
+            "**/.local/share/uv"
+            "**/.local/share/flatpak/repo"
+            "**/.local/share/flatpak/runtime"
+
+            # Ephemeral Browser / Electron Caches
+            "**/.gemini/antigravity-browser-profile"
+            "**/.config/**/Cache"
+            "**/.config/**/Code Cache"
+            "**/.config/**/GPUCache"
+            "**/.config/**/DawnGraphiteCache"
+            "**/.config/**/DawnWebGPUCache"
+            "**/.config/**/Service Worker/CacheStorage"
 
             # Large files handled elsewhere
             "**/*.qcow2"

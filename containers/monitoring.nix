@@ -366,14 +366,25 @@ in
                       annotations:
                         summary: "Host {{ $labels.instance }} is down"
                         description: "Target has been unresponsive for more than 2 minutes."
+                    # Watch every real writable local filesystem, deduplicated by device
+                    # so impermanence bind mounts don't fan out duplicate alerts
+                    # (and impermanence's tmpfs `/` doesn't hide full `/home` or `/nix`).
                     - alert: HighDiskUsage
-                      expr: 'node_filesystem_free_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} * 100 < 15'
+                      expr: 'min by (instance, device) ((node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|devtmpfs|squashfs|fuse\\..*|autofs|nsfs|tracefs|proc|sysfs|cgroup.*|efivarfs|iso9660|erofs|overlay",mountpoint!~"/boot.*",device!=""} / (node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|devtmpfs|squashfs|fuse\\..*|autofs|nsfs|tracefs|proc|sysfs|cgroup.*|efivarfs|iso9660|erofs|overlay",mountpoint!~"/boot.*",device!=""} > 0)) unless on (instance, device, mountpoint) node_filesystem_readonly == 1) * 100 < 15'
                       for: 5m
                       labels:
                         severity: warning
                       annotations:
-                        summary: "High disk usage on {{ $labels.instance }}"
-                        description: "Disk space on / has fallen below 15% for more than 5 minutes."
+                        summary: "High disk usage on {{ $labels.instance }} ({{ $labels.device }})"
+                        description: "Available space on {{ $labels.device }} ({{ $labels.instance }}) is {{ printf \"%.1f\" $value }}% (< 15%) for more than 5 minutes."
+                    - alert: CriticalDiskUsage
+                      expr: 'min by (instance, device) ((node_filesystem_avail_bytes{fstype!~"tmpfs|ramfs|devtmpfs|squashfs|fuse\\..*|autofs|nsfs|tracefs|proc|sysfs|cgroup.*|efivarfs|iso9660|erofs|overlay",mountpoint!~"/boot.*",device!=""} / (node_filesystem_size_bytes{fstype!~"tmpfs|ramfs|devtmpfs|squashfs|fuse\\..*|autofs|nsfs|tracefs|proc|sysfs|cgroup.*|efivarfs|iso9660|erofs|overlay",mountpoint!~"/boot.*",device!=""} > 0)) unless on (instance, device, mountpoint) node_filesystem_readonly == 1) * 100 < 7'
+                      for: 2m
+                      labels:
+                        severity: critical
+                      annotations:
+                        summary: "Critical disk usage on {{ $labels.instance }} ({{ $labels.device }})"
+                        description: "Available space on {{ $labels.device }} ({{ $labels.instance }}) is {{ printf \"%.1f\" $value }}% (< 7%) for more than 2 minutes."
                     # node_rtc_* and node_chrony_* come from node-time-metrics
                     # (monitoring-node.nix). A wrong RTC makes every boot start
                     # in the past, and the clock step then fires every timer at once.
