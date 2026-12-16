@@ -1,6 +1,6 @@
 # NixOS VM test for containers/photo-frame.nix: the container serves a cropped
-# JPEG from the read-only photo folder, and the airlock lets it reach its own
-# bridge but nothing outside it.
+# JPEG from the read-only photo folder to allowed clients only, and the airlock
+# lets it reach its own bridge but nothing outside it.
 #   nix build .#checks.x86_64-linux.photo-frame
 { pkgs, module }:
 let
@@ -29,6 +29,11 @@ pkgs.testers.runNixOSTest {
               address = "10.85.99.1";
               prefixLength = 24;
             }
+            # A second source on the bridge that isn't an allowed client.
+            {
+              address = "10.85.99.2";
+              prefixLength = 24;
+            }
           ];
           nftables.enable = true;
         };
@@ -42,6 +47,7 @@ pkgs.testers.runNixOSTest {
           enable = true;
           ip = "10.85.99.10/24";
           photoDir = "/srv/photos";
+          allowedClients = [ "10.85.99.1" ];
         };
       };
     };
@@ -54,12 +60,19 @@ pkgs.testers.runNixOSTest {
 
     machine.wait_for_unit("container@photo-frame.service")
     machine.wait_for_unit("sshd.service")
-    machine.wait_until_succeeds("curl -sf http://10.85.99.10:8099/healthz", timeout=120)
+    machine.wait_until_succeeds(
+        "curl -sf --interface 10.85.99.1 http://10.85.99.10:8099/healthz", timeout=120
+    )
 
     with subtest("serves a photo cropped to the requested size"):
-        machine.succeed("curl -sf -o /tmp/out.jpg 'http://10.85.99.10:8099/random.jpg?w=320&h=200'")
+        machine.succeed(
+            "curl -sf --interface 10.85.99.1 -o /tmp/out.jpg 'http://10.85.99.10:8099/random.jpg?w=320&h=200'"
+        )
         info = machine.succeed("file /tmp/out.jpg")
         assert "JPEG image data" in info and "320x200" in info, info
+
+    with subtest("a client outside allowedClients is refused"):
+        machine.fail("curl -sf -m 5 --interface 10.85.99.2 http://10.85.99.10:8099/healthz")
 
     with subtest("airlock: its own bridge is reachable, the rest is not"):
         assert probe("10.85.99.1") == 0, "the control probe on the bridge failed"

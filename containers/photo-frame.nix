@@ -28,6 +28,15 @@ in
       type = lib.types.port;
       default = 8099;
     };
+    allowedClients = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "10.0.0.0/24" ];
+      description = ''
+        IPv4 addresses or CIDRs allowed to fetch photos, e.g. the LAN the
+        panels are on. Empty accepts any client that can reach the container.
+      '';
+    };
     memoryLimit = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = "640M";
@@ -56,7 +65,15 @@ in
             inherit (cfg) port;
             backup = false;
           };
-          networking.firewall.allowedTCPPorts = [ cfg.port ];
+          networking.firewall =
+            if cfg.allowedClients == [ ] then
+              { allowedTCPPorts = [ cfg.port ]; }
+            else
+              {
+                extraInputRules = ''
+                  ip saddr { ${lib.concatStringsSep ", " cfg.allowedClients} } tcp dport ${toString cfg.port} accept
+                '';
+              };
         };
         bindMounts.${photoPath} = {
           hostPath = cfg.photoDir;
