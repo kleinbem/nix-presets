@@ -206,6 +206,11 @@
                 module = self.nixosModules.node-red;
               };
 
+              photo-frame = import ./checks/photo-frame.nix {
+                inherit pkgs;
+                module = self.nixosModules.photo-frame-container;
+              };
+
               dashboard-foyer = import ./checks/dashboard-foyer.nix {
                 inherit pkgs;
                 module = self.nixosModules.dashboard-foyer;
@@ -353,6 +358,8 @@
               music-assistant = import ./containers/music-assistant.nix { inherit self; };
               wyoming = import ./containers/wyoming.nix { inherit self; };
               node-red = import ./containers/node-red.nix { inherit self; };
+              # photo-frame is the host service module above.
+              photo-frame-container = import ./containers/photo-frame.nix { inherit self; };
               syncthing = import ./containers/syncthing.nix { inherit self; };
               backup = import ./containers/backup.nix { inherit self; };
               # Host-level backup engine + `my.backup` interface (supersedes the

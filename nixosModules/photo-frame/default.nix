@@ -41,6 +41,11 @@ in
       default = [ ];
       description = "Extra groups for the service, for a photoDir that is group- but not world-readable.";
     };
+    backup = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = "Register photoDir as a backup item. Off inside the container, whose host backs it up.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -83,7 +88,7 @@ in
       allowedTCPPorts = [ cfg.port ];
     });
 
-    my.backup.items.photo-frame = {
+    my.backup.items.photo-frame = lib.mkIf cfg.backup {
       tier = "bulk";
       paths = [ cfg.photoDir ];
     };
