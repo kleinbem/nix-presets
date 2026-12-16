@@ -7,6 +7,8 @@
 let
   cfg = config.my.containers.wyoming;
   inherit (self.lib) mkContainer;
+  ports =
+    lib.optional cfg.piper.enable cfg.piper.port ++ lib.optional cfg.whisper.enable cfg.whisper.port;
 in
 {
   options.my.containers.wyoming = {
@@ -52,6 +54,15 @@ in
         default = "en";
       };
     };
+    allowedClients = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      example = [ "10.85.49.10" ];
+      description = ''
+        IPv4 addresses or CIDRs allowed to use the servers, e.g. Home
+        Assistant's. Empty accepts any client that can reach the container.
+      '';
+    };
     memoryLimit = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = "2G";
@@ -75,8 +86,17 @@ in
           inherit (cfg.whisper) model language;
         };
       };
-      networking.firewall.allowedTCPPorts =
-        lib.optional cfg.piper.enable cfg.piper.port ++ lib.optional cfg.whisper.enable cfg.whisper.port;
+      networking.firewall =
+        if cfg.allowedClients == [ ] then
+          { allowedTCPPorts = ports; }
+        else
+          {
+            extraInputRules = lib.optionalString (ports != [ ]) ''
+              ip saddr { ${lib.concatStringsSep ", " cfg.allowedClients} } tcp dport { ${
+                lib.concatMapStringsSep ", " toString ports
+              } } accept
+            '';
+          };
     };
     bindMounts = {
       # Both servers run as a DynamicUser, so their state is the private path.
