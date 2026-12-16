@@ -49,7 +49,10 @@ in
       description = "Drop the container's outbound traffic except to its own /24.";
     };
   }
-  // self.inputs.nix-gantry.lib.egressOptions { inherit lib; };
+  # It needs nothing from the host, not even over the bridge.
+  // lib.recursiveUpdate (self.inputs.nix-gantry.lib.egressOptions { inherit lib; }) {
+    egress.allowGateway.default = false;
+  };
 
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
