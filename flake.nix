@@ -310,6 +310,7 @@
               llama-cpp = import ./containers/llama-cpp.nix { inherit self; };
               n8n = import ./containers/n8n.nix { inherit self; };
               caddy = import ./containers/caddy { inherit self inputs; };
+              cloudflared = import ./containers/cloudflared.nix { inherit self; };
               attic = import ./containers/attic.nix { inherit self; };
               code-server = import ./containers/code-server.nix { inherit self; };
               open-webui = import ./containers/open-webui.nix { inherit self; };
