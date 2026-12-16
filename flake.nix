@@ -196,6 +196,11 @@
                 module = self.nixosModules.hindsight;
               };
 
+              cloudflared = import ./checks/cloudflared.nix {
+                inherit pkgs;
+                module = self.nixosModules.cloudflared;
+              };
+
               node-red = import ./checks/node-red.nix {
                 inherit pkgs;
                 module = self.nixosModules.node-red;

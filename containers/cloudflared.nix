@@ -10,6 +10,7 @@ let
   # Fixed path the credentials are bind-mounted to inside the container (the
   # host attr holds a sops-nix path, resolved on the deploying host).
   credentialsPath = "/run/secrets/cloudflared-credentials.json";
+  containerIp = lib.head (lib.splitString "/" cfg.ip);
 in
 {
   options.my.containers.cloudflared = {
@@ -48,59 +49,78 @@ in
       default = "256M";
     };
   }
-  # Internet-facing: by default it may reach the internet and the containers
-  # on its bridge, not the LAN, the mesh or the host's own services.
+  # Internet-facing: with restrictLan (the default) it may reach the internet
+  # and the containers on its bridge, not the LAN, the mesh or the host itself.
   // self.inputs.nix-gantry.lib.egressOptions { inherit lib; };
 
-  config = lib.mkIf cfg.enable (mkContainer {
-    inherit config;
-    name = "cloudflared";
-    inherit cfg;
-    innerConfig = {
-      services.cloudflared = {
-        enable = true;
-        tunnels.${cfg.tunnel} = {
-          credentialsFile = credentialsPath;
-          originRequest.noTLSVerify = cfg.noTLSVerify;
-          inherit (cfg) ingress default;
+  config = lib.mkIf cfg.enable (
+    lib.mkMerge [
+      # nix-gantry's egress table filters routed traffic only; connections to
+      # the host's own addresses go through input, so drop those here.
+      (lib.mkIf cfg.egress.restrictLan {
+        networking.nftables.tables.zt-cloudflared-host = {
+          family = "inet";
+          content = ''
+            chain input {
+              type filter hook input priority filter; policy accept;
+              ip saddr ${containerIp} ct state { established, related } accept
+              ip saddr ${containerIp} limit rate 6/minute log prefix "zt-cloudflared-host drop: "
+              ip saddr ${containerIp} drop
+            }
+          '';
         };
-      };
+      })
+      (mkContainer {
+        inherit config;
+        name = "cloudflared";
+        inherit cfg;
+        innerConfig = {
+          services.cloudflared = {
+            enable = true;
+            tunnels.${cfg.tunnel} = {
+              credentialsFile = credentialsPath;
+              originRequest.noTLSVerify = cfg.noTLSVerify;
+              inherit (cfg) ingress default;
+            };
+          };
 
-      systemd.services."cloudflared-tunnel-${cfg.tunnel}".serviceConfig = {
-        CapabilityBoundingSet = "";
-        DevicePolicy = "closed";
-        LockPersonality = true;
-        MemoryDenyWriteExecute = true;
-        NoNewPrivileges = true;
-        PrivateDevices = true;
-        PrivateTmp = true;
-        ProtectClock = true;
-        ProtectControlGroups = true;
-        ProtectHome = true;
-        ProtectHostname = true;
-        ProtectKernelLogs = true;
-        ProtectKernelModules = true;
-        ProtectKernelTunables = true;
-        ProtectProc = "invisible";
-        ProtectSystem = "strict";
-        RestrictAddressFamilies = [
-          "AF_INET"
-          "AF_INET6"
-          "AF_UNIX"
-        ];
-        RestrictNamespaces = true;
-        RestrictRealtime = true;
-        RestrictSUIDSGID = true;
-        SystemCallArchitectures = "native";
-        SystemCallFilter = [
-          "@system-service"
-          "~@privileged"
-        ];
-      };
-    };
-    bindMounts.${credentialsPath} = {
-      hostPath = cfg.credentialsFile;
-      isReadOnly = true;
-    };
-  });
+          systemd.services."cloudflared-tunnel-${cfg.tunnel}".serviceConfig = {
+            CapabilityBoundingSet = "";
+            DevicePolicy = "closed";
+            LockPersonality = true;
+            MemoryDenyWriteExecute = true;
+            NoNewPrivileges = true;
+            PrivateDevices = true;
+            PrivateTmp = true;
+            ProtectClock = true;
+            ProtectControlGroups = true;
+            ProtectHome = true;
+            ProtectHostname = true;
+            ProtectKernelLogs = true;
+            ProtectKernelModules = true;
+            ProtectKernelTunables = true;
+            ProtectProc = "invisible";
+            ProtectSystem = "strict";
+            RestrictAddressFamilies = [
+              "AF_INET"
+              "AF_INET6"
+              "AF_UNIX"
+            ];
+            RestrictNamespaces = true;
+            RestrictRealtime = true;
+            RestrictSUIDSGID = true;
+            SystemCallArchitectures = "native";
+            SystemCallFilter = [
+              "@system-service"
+              "~@privileged"
+            ];
+          };
+        };
+        bindMounts.${credentialsPath} = {
+          hostPath = cfg.credentialsFile;
+          isReadOnly = true;
+        };
+      })
+    ]
+  );
 }
