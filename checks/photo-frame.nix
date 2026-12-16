@@ -1,6 +1,6 @@
 # NixOS VM test for containers/photo-frame.nix: the container serves a cropped
-# JPEG from the read-only photo folder to allowed clients only, and the airlock
-# lets it reach its own bridge but nothing outside it.
+# JPEG from the read-only photo folder to allowed clients only, the host is out
+# of its reach, and the airlock lets it reach its own bridge but nothing outside.
 #   nix build .#checks.x86_64-linux.photo-frame
 { pkgs, module }:
 let
@@ -74,9 +74,15 @@ pkgs.testers.runNixOSTest {
     with subtest("a client outside allowedClients is refused"):
         machine.fail("curl -sf -m 5 --interface 10.85.99.2 http://10.85.99.10:8099/healthz")
 
-    with subtest("airlock: its own bridge is reachable, the rest is not"):
+    lan = machine.succeed("ip -4 -o addr show eth1 | awk '{print $4}' | cut -d/ -f1").strip()
+
+    with subtest("egress: the host is out of reach, its bridge address included"):
+        assert probe("10.85.99.1") != 0, "the container reached the host's bridge address"
+        assert probe(lan) != 0, f"the container reached the host's {lan}"
+
+    with subtest("airlock: without the host table, its own bridge is reachable, the rest is not"):
+        machine.succeed("nft delete table inet zt-photo-frame-egress")
         assert probe("10.85.99.1") == 0, "the control probe on the bridge failed"
-        lan = machine.succeed("ip -4 -o addr show eth1 | awk '{print $4}' | cut -d/ -f1").strip()
         assert probe(lan) != 0, f"the container reached {lan} outside its /24"
   '';
 }

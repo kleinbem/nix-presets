@@ -10,7 +10,6 @@ let
   # Fixed path the credentials are bind-mounted to inside the container (the
   # host attr holds a sops-nix path, resolved on the deploying host).
   credentialsPath = "/run/secrets/cloudflared-credentials.json";
-  containerIp = lib.head (lib.splitString "/" cfg.ip);
 in
 {
   options.my.containers.cloudflared = {
@@ -51,25 +50,12 @@ in
   }
   # Internet-facing: with restrictLan (the default) it may reach the internet
   # and the containers on its bridge, not the LAN, the mesh or the host itself.
-  // self.inputs.nix-gantry.lib.egressOptions { inherit lib; };
+  // lib.recursiveUpdate (self.inputs.nix-gantry.lib.egressOptions { inherit lib; }) {
+    egress.allowGateway.default = false;
+  };
 
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
-      # nix-gantry's egress table filters routed traffic only; connections to
-      # the host's own addresses go through input, so drop those here.
-      (lib.mkIf cfg.egress.restrictLan {
-        networking.nftables.tables.zt-cloudflared-host = {
-          family = "inet";
-          content = ''
-            chain input {
-              type filter hook input priority filter; policy accept;
-              ip saddr ${containerIp} ct state { established, related } accept
-              ip saddr ${containerIp} limit rate 6/minute log prefix "zt-cloudflared-host drop: "
-              ip saddr ${containerIp} drop
-            }
-          '';
-        };
-      })
       (mkContainer {
         inherit config;
         name = "cloudflared";
