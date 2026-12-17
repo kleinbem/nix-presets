@@ -67,6 +67,11 @@ in
       type = lib.types.nullOr lib.types.str;
       default = "2G";
     };
+  }
+  # It only fetches the voice and model from the internet; clients connect in,
+  # so it needs neither the LAN nor the host.
+  // lib.recursiveUpdate (self.inputs.nix-gantry.lib.egressOptions { inherit lib; }) {
+    egress.allowGateway.default = false;
   };
 
   config = lib.mkIf cfg.enable (mkContainer {
