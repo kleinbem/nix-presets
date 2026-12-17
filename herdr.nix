@@ -160,6 +160,29 @@ let
         # across the fleet instead of watching one terminal.
         delivery = "system";
       };
+
+      # Third row shows the PRs a space works on, reported with
+      # `herdr workspace report-metadata <id> --source <s> --token pr=...`.
+      # The row hides until a space reports $pr.
+      sidebar.spaces = {
+        row_gap = 0;
+        rows = [
+          [
+            "state_icon"
+            "workspace"
+          ]
+          [
+            "branch"
+            "git_status"
+          ]
+          [
+            {
+              token = "$pr";
+              fg = "#7aa2f7";
+            }
+          ]
+        ];
+      };
     };
 
     keys = {
