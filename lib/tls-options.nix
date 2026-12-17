@@ -4,6 +4,12 @@
 {
   tls = {
     enable = lib.mkEnableOption "mTLS sidecar proxy for this container";
+    # Where nix-config's pki.nix issues the certificates.
+    pkiDir = lib.mkOption {
+      type = lib.types.str;
+      default = "/nix/persist/pki/internal";
+      description = "Host directory holding ca.crt and certs/<name>.{crt,key}, bind-mounted read-only into the container.";
+    };
     serverPort = lib.mkOption {
       type = lib.types.int;
       default = 0;

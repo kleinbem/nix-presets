@@ -272,8 +272,8 @@
         overlays.open-webui = import ./overlays/open-webui.nix;
 
         lib = {
-          # nix-gantry's mkContainer, defaulting cfg.hostBridge and
-          # cfg.gpuRenderNode from the fleet's my.* options. Containers don't get
+          # nix-gantry's mkContainer, defaulting cfg.hostBridge, cfg.gpuRenderNode
+          # and cfg.standaloneRunner from the fleet's my.* options. Containers don't get
           # host overlays, so this also adds the held packages
           # (nix-detour-fleet) ahead of the container's own overlays.
           mkContainer =
@@ -287,6 +287,7 @@
                 cfg = args.cfg // {
                   hostBridge = args.cfg.hostBridge or args.config.my.network.bridge;
                   gpuRenderNode = args.cfg.gpuRenderNode or args.config.my.hardware.gpuRenderNode;
+                  standaloneRunner = args.cfg.standaloneRunner or args.config.my.containers.standaloneRunner or false;
                 };
                 innerConfig = innerArgs: {
                   imports = [
