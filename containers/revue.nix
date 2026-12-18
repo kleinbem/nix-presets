@@ -285,6 +285,9 @@ in
                 # off halfway is started again.
                 script = ''
                   rc=0
+                  # Hidden, so the owner/name glob below never sees it.
+                  staging=${reposDir}/.staging
+                  rm -rf "$staging"
                   ${lib.concatMapStrings (repo: ''
                     dir=${lib.escapeShellArg "${reposDir}/${repo}"}
                     url=${lib.escapeShellArg "https://github.com/${repo}.git"}
@@ -292,14 +295,14 @@ in
                       && git -C "$dir" reset --hard FETCH_HEAD \
                       && git -C "$dir" clean -fdx; } >/dev/null 2>&1; then
                       # Missing, or broken (a clone cut off midway): clone afresh
-                      # next to it and swap it in only when complete.
-                      rm -rf "$dir.new"
+                      # into the hidden staging dir and swap it in when complete.
+                      rm -rf "$staging"
                       mkdir -p "$(dirname "$dir")"
-                      if git clone --depth 1 "$url" "$dir.new"; then
+                      if git clone --depth 1 "$url" "$staging"; then
                         rm -rf "$dir"
-                        mv "$dir.new" "$dir"
+                        mv "$staging" "$dir"
                       else
-                        rm -rf "$dir.new"
+                        rm -rf "$staging"
                         rc=1
                       fi
                     fi
