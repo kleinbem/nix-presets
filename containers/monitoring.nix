@@ -23,8 +23,7 @@ in
       description = ''
         Host path to an env file for Grafana (bind-mounted to
         /run/secrets/grafana.env), holding `GF_SECURITY_SECRET_KEY=<key>`.
-        Read as an optional EnvironmentFile, so the shared closure runs with
-        or without it.
+        Grafana won't start without it: the preset carries no fallback key.
       '';
     };
     nodeTargets = lib.mkOption {
@@ -170,9 +169,9 @@ in
                   domain = "grafana.kleinbem.dev";
                   root_url = "https://grafana.kleinbem.dev/";
                 };
-                # Public, so only a fallback until grafanaEnvFile sets the real
-                # key. tracking: kleinbem/nix-presets#187
-                security.secret_key = "antigravity-monitoring-key-2026";
+                # The key comes only from grafanaEnvFile; the NixOS module
+                # requires a non-null value, so point it at that variable.
+                security.secret_key = "$__env{GF_SECURITY_SECRET_KEY}";
                 # "system" follows the browser's prefers-color-scheme
                 # (Grafana 10+); no need to hardcode a theme.
                 users.default_theme = "system";
@@ -456,7 +455,8 @@ in
           };
 
           systemd.services = {
-            grafana.serviceConfig.EnvironmentFile = "-/run/secrets/grafana.env";
+            # Required: without it Grafana would run with an empty secret_key.
+            grafana.serviceConfig.EnvironmentFile = "/run/secrets/grafana.env";
 
             vmalert = {
               description = "vmalert service";
