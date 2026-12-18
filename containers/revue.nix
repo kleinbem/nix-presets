@@ -24,7 +24,9 @@ let
   hasSecrets = cfg.secretsFile != null;
   # The SQLite file on the host: the default, or one under dataDir named by databaseUrl.
   sqliteFile =
-    if cfg.databaseUrl == null then
+    if cfg.databaseFromSecrets then
+      null
+    else if cfg.databaseUrl == null then
       "revue.db"
     else if lib.hasPrefix "sqlite://${dataDir}/" cfg.databaseUrl then
       lib.head (lib.splitString "?" (lib.removePrefix "sqlite://${dataDir}/" cfg.databaseUrl))
@@ -72,7 +74,7 @@ in
     secretsFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "Host path of the environment file (REVUE_WEBHOOK_SECRET, REVUE_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, ...). Set the database with databaseUrl, not DATABASE_URL here.";
+      description = "Host path of the environment file (REVUE_WEBHOOK_SECRET, REVUE_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, ...; DATABASE_URL with databaseFromSecrets).";
     };
     settings = lib.mkOption {
       type = lib.types.nullOr (pkgs.formats.yaml { }).type;
@@ -107,8 +109,10 @@ in
     databaseUrl = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "SQLite or PostgreSQL URL; null keeps the SQLite database in revue's home.";
+      example = "sqlite:///var/lib/revue/.local/share/revue/reviews.db?mode=rwc";
+      description = "A SQLite URL under revue's data directory; null keeps the default one there. It ends up in the Nix store: for PostgreSQL use databaseFromSecrets.";
     };
+    databaseFromSecrets = lib.mkEnableOption "taking DATABASE_URL (e.g. PostgreSQL with credentials) from secretsFile instead of a SQLite file in revue's home";
   }
   # It reaches only the forges and model APIs on the internet.
   // lib.recursiveUpdate (self.inputs.nix-gantry.lib.egressOptions { inherit lib; }) {
@@ -120,13 +124,17 @@ in
       {
         # revue's sandbox lets it write only there; elsewhere it would fall
         # back to an in-memory store without saying so.
+        # tracking: kleinbem-dev/revue#120
         assertions = [
           {
             assertion =
               cfg.databaseUrl == null
-              || !(lib.hasPrefix "sqlite:" cfg.databaseUrl)
-              || (sqliteFile != null && builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" sqliteFile != null);
-            message = "my.containers.revue.databaseUrl: a SQLite database must be a plain file name under ${dataDir}.";
+              || (
+                !cfg.databaseFromSecrets
+                && sqliteFile != null
+                && builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" sqliteFile != null
+              );
+            message = "my.containers.revue.databaseUrl: only a SQLite file directly under ${dataDir} (PostgreSQL goes in secretsFile with databaseFromSecrets).";
           }
         ];
       }
@@ -185,8 +193,12 @@ in
             # Sign agy in once: `machinectl shell revue /run/current-system/sw/bin/revue-agy-login`.
             environment.systemPackages = [
               pkgs.google-antigravity-cli
+              # Clean environment: not root's working directory, runtime dir or D-Bus.
               (pkgs.writeShellScriptBin "revue-agy-login" ''
-                exec ${pkgs.util-linux}/bin/runuser -u revue -- env HOME=${home} \
+                cd ${home}
+                exec ${pkgs.util-linux}/bin/runuser -u revue -- \
+                  env -i HOME=${home} USER=revue LOGNAME=revue PATH="$PATH" TERM="''${TERM:-xterm}" \
+                  SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
                   ${lib.getExe pkgs.google-antigravity-cli} login --no-browser
               '')
             ];
@@ -206,6 +218,11 @@ in
                   user = "revue";
                   group = "revue";
                   mode = "0755";
+                };
+                "${home}/.cache".d = {
+                  user = "revue";
+                  group = "revue";
+                  mode = "0700";
                 };
                 "${home}/.semgrep".d = {
                   user = "revue";
@@ -231,10 +248,15 @@ in
 
               # The module lets the daemon write ~/.gemini. claude keeps all of
               # its state, .claude.json too, in CLAUDE_CONFIG_DIR, a folder it
-              # can write and rename files in; semgrep writes ~/.semgrep.
+              # can write and rename files in; semgrep writes ~/.semgrep, the
+              # caches go to ~/.cache.
               services.revue = {
-                environment.CLAUDE_CONFIG_DIR = "${home}/.claude";
+                environment = {
+                  CLAUDE_CONFIG_DIR = "${home}/.claude";
+                  XDG_CACHE_HOME = "${home}/.cache";
+                };
                 serviceConfig.ReadWritePaths = [
+                  "${home}/.cache"
                   "${home}/.claude"
                   "${home}/.semgrep"
                 ];
@@ -297,7 +319,8 @@ in
                 wantedBy = [ "timers.target" ];
                 timerConfig = {
                   OnBootSec = "0s";
-                  OnUnitActiveSec = "1h";
+                  # Also counts from a failed run, e.g. at boot before the network.
+                  OnUnitInactiveSec = "1h";
                 };
               };
             };
