@@ -81,14 +81,17 @@ pkgs.testers.runNixOSTest {
     with subtest("inside the daemon's sandbox: provider state writable, the rest of home not"):
         machine.succeed(in_daemon("touch /var/lib/revue/.gemini/probe"))
         machine.succeed(in_daemon("touch /var/lib/revue/.claude/probe"))
-        machine.succeed(in_daemon("touch /var/lib/revue/.claude.json"))
+        # claude replaces files by writing a temp file and renaming it.
+        machine.succeed(in_daemon('sh -c \"touch /var/lib/revue/.claude/a && mv /var/lib/revue/.claude/a /var/lib/revue/.claude/b\"'))
+        machine.succeed(run("systemctl show -p Environment revue | grep -q CLAUDE_CONFIG_DIR=/var/lib/revue/.claude"))
         machine.fail(in_daemon("touch /var/lib/revue/probe"))
         machine.succeed(run("test -f /var/lib/revue-skills/nix-style/SKILL.md"))
         machine.fail(run("touch /var/lib/revue-skills/probe"))
         machine.succeed(run("test -x /run/current-system/sw/bin/revue-agy-login"))
 
     with subtest("the host is out of reach, its bridge address included"):
-        lan = machine.succeed("ip -4 -o addr show eth1 | awk '{print $4}' | cut -d/ -f1").strip()
+        lan = machine.succeed("ip -4 -o addr show eth1 | awk 'NR==1 {print $4}' | cut -d/ -f1").strip()
+        assert lan != "", "eth1 has no IPv4 address"
         for addr in ["10.85.99.1", lan]:
             rc = machine.execute(run(f"timeout 5 bash -c 'exec 3<>/dev/tcp/{addr}/22'"))[0]
             assert rc != 0, f"the container reached the host's {addr}"

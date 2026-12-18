@@ -22,6 +22,14 @@ let
   skillsPath = "/var/lib/revue-skills";
   secretsPath = "/run/secrets/revue.env";
   hasSecrets = cfg.secretsFile != null;
+  # The SQLite file on the host: the default, or one under dataDir named by databaseUrl.
+  sqliteFile =
+    if cfg.databaseUrl == null then
+      "revue.db"
+    else if lib.hasPrefix "sqlite://${dataDir}/" cfg.databaseUrl then
+      lib.head (lib.splitString "?" (lib.removePrefix "sqlite://${dataDir}/" cfg.databaseUrl))
+    else
+      null;
 in
 {
   imports = [ ../nixosModules/backup-engine ];
@@ -114,7 +122,7 @@ in
             assertion =
               cfg.databaseUrl == null
               || !(lib.hasPrefix "sqlite:" cfg.databaseUrl)
-              || lib.hasPrefix "sqlite://${dataDir}/" cfg.databaseUrl;
+              || (lib.hasPrefix "sqlite://${dataDir}/" cfg.databaseUrl && !(lib.hasInfix "/.." cfg.databaseUrl));
             message = "my.containers.revue.databaseUrl: a SQLite database must live under ${dataDir}.";
           }
         ];
@@ -201,11 +209,6 @@ in
                   group = "revue";
                   mode = "0700";
                 };
-                "${home}/.claude.json".f = {
-                  user = "revue";
-                  group = "revue";
-                  mode = "0600";
-                };
                 "${home}/.gemini".d = {
                   user = "revue";
                   group = "revue";
@@ -218,12 +221,13 @@ in
                 };
               };
 
-              # The module lets the daemon write ~/.gemini; claude keeps its
-              # state in ~/.claude and ~/.claude.json.
-              services.revue.serviceConfig.ReadWritePaths = [
-                "${home}/.claude"
-                "${home}/.claude.json"
-              ];
+              # The module lets the daemon write ~/.gemini. claude keeps all of
+              # its state, .claude.json too, in CLAUDE_CONFIG_DIR, a folder it
+              # can write and rename files in.
+              services.revue = {
+                environment.CLAUDE_CONFIG_DIR = "${home}/.claude";
+                serviceConfig.ReadWritePaths = [ "${home}/.claude" ];
+              };
 
               services.revue-mirror = lib.mkIf (cfg.trustedRepos != [ ]) {
                 description = "Mirror revue's trusted repositories at their default branch";
@@ -247,9 +251,10 @@ in
                   rc=0
                   ${lib.concatMapStrings (repo: ''
                     dir=${lib.escapeShellArg "${reposDir}/${repo}"}
-                    if [ -d "$dir/.git" ]; then
+                    if git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+                      && git -C "$dir" remote get-url origin >/dev/null 2>&1; then
                       if git -C "$dir" fetch --depth 1 origin HEAD; then
-                        git -C "$dir" reset --hard FETCH_HEAD || rc=1
+                        { git -C "$dir" reset --hard FETCH_HEAD && git -C "$dir" clean -fdx; } || rc=1
                       else
                         rc=1
                       fi
@@ -286,9 +291,9 @@ in
       {
         my.backup.items.revue = {
           tier = "secure";
-          sqlite = lib.optional (cfg.databaseUrl == null) "${cfg.hostDataDir}/.local/share/revue/revue.db";
+          sqlite = lib.optional (sqliteFile != null) "${cfg.hostDataDir}/.local/share/revue/${sqliteFile}";
           paths = [ "${cfg.hostDataDir}/.local/share/revue" ];
-          exclude = lib.optional (cfg.databaseUrl == null) "${cfg.hostDataDir}/.local/share/revue/revue.db*";
+          exclude = lib.optional (sqliteFile != null) "${cfg.hostDataDir}/.local/share/revue/${sqliteFile}*";
         };
       }
     ]
