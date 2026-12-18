@@ -315,7 +315,9 @@ in
                     "-${home}/.semgrep"
                     "-${home}/.cache"
                     "-${home}/.local"
-                  ];
+                  ]
+                  # The GitHub App key and the like.
+                  ++ map (path: "-${path}") (lib.attrNames cfg.secretFiles);
                   PrivateTmp = true;
                   NoNewPrivileges = true;
                   TimeoutStartSec = "10min";

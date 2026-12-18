@@ -99,6 +99,8 @@ pkgs.testers.runNixOSTest {
         # A secret file readable by the daemon, read-only for it.
         machine.succeed(in_daemon("grep -q not-a-real-key /run/secrets/app.pem"))
         machine.fail(in_daemon("touch /run/secrets/app.pem"))
+        # Its owner, but a read-only mount: not even chmod works.
+        machine.fail(in_daemon("chmod u+w /run/secrets/app.pem"))
 
     with subtest("the mirror clones trusted repos, repairs a broken one, drops unlisted ones"):
         # A bare repo in revue's home stands in for GitHub.
@@ -122,6 +124,7 @@ pkgs.testers.runNixOSTest {
         machine.fail("test -e /srv/revue/repos/kleinbem/stale")
         props = machine.succeed(run("systemctl show -p InaccessiblePaths revue-mirror"))
         assert "/var/lib/revue/.gemini" in props, props
+        assert "/run/secrets/app.pem" in props, props
         env = machine.succeed(run("systemctl show -p Environment revue"))
         assert "REVUE_WORKSPACE_ROOT=/var/lib/revue/repos" in env, env
 
