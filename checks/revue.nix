@@ -81,6 +81,7 @@ pkgs.testers.runNixOSTest {
     with subtest("inside the daemon's sandbox: provider state writable, the rest of home not"):
         machine.succeed(in_daemon("touch /var/lib/revue/.gemini/probe"))
         machine.succeed(in_daemon("touch /var/lib/revue/.claude/probe"))
+        machine.succeed(in_daemon("touch /var/lib/revue/.semgrep/probe"))
         # claude replaces files by writing a temp file and renaming it.
         machine.succeed(in_daemon('sh -c \"touch /var/lib/revue/.claude/a && mv /var/lib/revue/.claude/a /var/lib/revue/.claude/b\"'))
         machine.succeed(run("systemctl show -p Environment revue | grep -q CLAUDE_CONFIG_DIR=/var/lib/revue/.claude"))

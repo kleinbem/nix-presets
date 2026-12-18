@@ -90,8 +90,11 @@ in
       description = "Host directory of review skills (SKILL.md), mounted read-only.";
     };
     trustedRepos = lib.mkOption {
+      # owner/name, without .git: the clone URL and revue's lookup add nothing.
       type = lib.types.listOf (
-        lib.types.strMatching "[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*"
+        lib.types.addCheck (lib.types.strMatching "[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*") (
+          s: !(lib.hasSuffix ".git" s)
+        )
       );
       default = [ ];
       example = [ "kleinbem/nix-config" ];
@@ -122,7 +125,12 @@ in
             assertion =
               cfg.databaseUrl == null
               || !(lib.hasPrefix "sqlite:" cfg.databaseUrl)
-              || (lib.hasPrefix "sqlite://${dataDir}/" cfg.databaseUrl && !(lib.hasInfix "/.." cfg.databaseUrl));
+              || (
+                lib.hasPrefix "sqlite://${dataDir}/" cfg.databaseUrl
+                && !(lib.hasInfix "/.." cfg.databaseUrl)
+                && sqliteFile != ""
+                && !(lib.hasSuffix "/" sqliteFile)
+              );
             message = "my.containers.revue.databaseUrl: a SQLite database must live under ${dataDir}.";
           }
         ];
@@ -204,6 +212,11 @@ in
                   group = "revue";
                   mode = "0755";
                 };
+                "${home}/.semgrep".d = {
+                  user = "revue";
+                  group = "revue";
+                  mode = "0700";
+                };
                 "${home}/.claude".d = {
                   user = "revue";
                   group = "revue";
@@ -223,10 +236,13 @@ in
 
               # The module lets the daemon write ~/.gemini. claude keeps all of
               # its state, .claude.json too, in CLAUDE_CONFIG_DIR, a folder it
-              # can write and rename files in.
+              # can write and rename files in; semgrep writes ~/.semgrep.
               services.revue = {
                 environment.CLAUDE_CONFIG_DIR = "${home}/.claude";
-                serviceConfig.ReadWritePaths = [ "${home}/.claude" ];
+                serviceConfig.ReadWritePaths = [
+                  "${home}/.claude"
+                  "${home}/.semgrep"
+                ];
               };
 
               services.revue-mirror = lib.mkIf (cfg.trustedRepos != [ ]) {
