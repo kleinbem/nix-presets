@@ -128,6 +128,7 @@ in
           inherit (cfg) autoStart ip memoryLimit;
           inherit (cfg) hostDataDir;
           tls = {
+            inherit (cfg.tls) pkiDir;
             enable = true;
             serverPort = 3000;
           };
