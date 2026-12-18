@@ -82,6 +82,18 @@ in
       default = null;
       description = "Host path of the environment file (REVUE_WEBHOOK_SECRET, REVUE_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, ...; DATABASE_URL with databaseFromSecrets).";
     };
+    secretFiles = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      example = {
+        "/run/secrets/github-app.pem" = "/run/secrets/revue_github_app_private_key";
+      };
+      description = ''
+        Files the environment file points at (e.g. GITHUB_APP_PRIVATE_KEY_FILE),
+        as container path = host path, mounted read-only. The daemon reads
+        them as uid 8383, so they must be readable by it on the host.
+      '';
+    };
     settings = lib.mkOption {
       type = lib.types.nullOr (pkgs.formats.yaml { }).type;
       default = null;
@@ -172,7 +184,11 @@ in
             hostPath = cfg.skillsDir;
             isReadOnly = true;
           };
-        };
+        }
+        // lib.mapAttrs (_: hostPath: {
+          inherit hostPath;
+          isReadOnly = true;
+        }) cfg.secretFiles;
         innerConfig =
           { pkgs, ... }:
           {
