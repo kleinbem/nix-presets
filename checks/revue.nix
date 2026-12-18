@@ -125,6 +125,10 @@ pkgs.testers.runNixOSTest {
         props = machine.succeed(run("systemctl show -p InaccessiblePaths revue-mirror"))
         assert "/var/lib/revue/.gemini" in props, props
         assert "/run/secrets" in props, props
+        # The mask takes effect despite the file mount below it; control first.
+        readkey = "systemd-run --wait --pipe --uid=8383 --gid=8383 {} cat /run/secrets/app.pem"
+        machine.succeed(run(readkey.format("")))
+        machine.fail(run(readkey.format("-p InaccessiblePaths=-/run/secrets")))
         env = machine.succeed(run("systemctl show -p Environment revue"))
         assert "REVUE_WORKSPACE_ROOT=/var/lib/revue/repos" in env, env
 
