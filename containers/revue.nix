@@ -82,6 +82,19 @@ in
       default = null;
       description = "Host path of the environment file (REVUE_WEBHOOK_SECRET, REVUE_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, ...; DATABASE_URL with databaseFromSecrets).";
     };
+    secretFiles = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      example = {
+        "/run/secrets/github-app.pem" = "/run/secrets/revue_github_app_private_key";
+      };
+      description = ''
+        Files the environment file points at (e.g. GITHUB_APP_PRIVATE_KEY_FILE),
+        as container path = host path, mounted read-only. The daemon reads
+        them as uid 8383, so they must be readable by it on the host, and so
+        can its provider CLIs (tracking: kleinbem-dev/revue#121).
+      '';
+    };
     settings = lib.mkOption {
       type = lib.types.nullOr (pkgs.formats.yaml { }).type;
       default = null;
@@ -136,6 +149,26 @@ in
         # tracking: kleinbem-dev/revue#120
         assertions = [
           {
+            # One plain file each under /run/secrets: nothing can shadow revue's
+            # own mounts or widen revue-mirror's InaccessiblePaths. Host files
+            # stay out of the world-readable store.
+            assertion =
+              lib.all (
+                path: builtins.match "/run/secrets/[A-Za-z0-9_][A-Za-z0-9_.-]*" path != null && path != secretsPath
+              ) (lib.attrNames cfg.secretFiles)
+              && lib.all (
+                hostPath:
+                let
+                  segments = lib.tail (lib.splitString "/" hostPath);
+                in
+                lib.hasPrefix "/" hostPath
+                && segments != [ ]
+                && lib.all (seg: builtins.match "[A-Za-z0-9_.-]+" seg != null && seg != "." && seg != "..") segments
+                && !(lib.hasPrefix "${builtins.storeDir}/" hostPath)
+              ) (lib.attrValues cfg.secretFiles);
+            message = "my.containers.revue.secretFiles: container paths are /run/secrets/<name> (not ${secretsPath}), host paths absolute, without empty, . or .. segments, and outside ${builtins.storeDir}.";
+          }
+          {
             assertion = !cfg.databaseFromSecrets || hasSecrets;
             message = "my.containers.revue.databaseFromSecrets needs secretsFile, which holds DATABASE_URL.";
           }
@@ -172,7 +205,11 @@ in
             hostPath = cfg.skillsDir;
             isReadOnly = true;
           };
-        };
+        }
+        // lib.mapAttrs (_: hostPath: {
+          inherit hostPath;
+          isReadOnly = true;
+        }) cfg.secretFiles;
         innerConfig =
           { pkgs, ... }:
           {
@@ -299,6 +336,9 @@ in
                     "-${home}/.semgrep"
                     "-${home}/.cache"
                     "-${home}/.local"
+                    # The env file and secretFiles (the GitHub App key): all of
+                    # /run/secrets, so the closure needn't know the host's mounts.
+                    "-/run/secrets"
                   ];
                   PrivateTmp = true;
                   NoNewPrivileges = true;

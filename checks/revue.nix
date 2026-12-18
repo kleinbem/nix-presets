@@ -40,6 +40,8 @@ pkgs.testers.runNixOSTest {
         # A listener the container must not reach.
         services.openssh.enable = true;
         environment.systemPackages = [ pkgs.git ];
+        # A secret readable only by revue's uid, like the GitHub App key.
+        systemd.tmpfiles.rules = [ "f /srv/app.pem 0400 8383 8383 - not-a-real-key" ];
 
         my.containers.revue = {
           enable = true;
@@ -48,6 +50,7 @@ pkgs.testers.runNixOSTest {
           skillsDir = "${skills}";
           allowedClients = [ "10.85.99.1" ];
           settings.providers.cascade = [ "claude" ];
+          secretFiles."/run/secrets/app.pem" = "/srv/app.pem";
           # Served from a local bare repo, see the mirror subtest.
           trustedRepos = [ "kleinbem/demo" ];
         };
@@ -93,6 +96,11 @@ pkgs.testers.runNixOSTest {
         machine.succeed(run("test -f /var/lib/revue-skills/nix-style/SKILL.md"))
         machine.fail(run("touch /var/lib/revue-skills/probe"))
         machine.succeed(run("test -x /run/current-system/sw/bin/revue-agy-login"))
+        # A secret file readable by the daemon, read-only for it.
+        machine.succeed(in_daemon("grep -q not-a-real-key /run/secrets/app.pem"))
+        machine.fail(in_daemon("touch /run/secrets/app.pem"))
+        # Its owner, but a read-only mount: not even chmod works.
+        machine.fail(in_daemon("chmod u+w /run/secrets/app.pem"))
 
     with subtest("the mirror clones trusted repos, repairs a broken one, drops unlisted ones"):
         # A bare repo in revue's home stands in for GitHub.
@@ -116,6 +124,11 @@ pkgs.testers.runNixOSTest {
         machine.fail("test -e /srv/revue/repos/kleinbem/stale")
         props = machine.succeed(run("systemctl show -p InaccessiblePaths revue-mirror"))
         assert "/var/lib/revue/.gemini" in props, props
+        assert "/run/secrets" in props, props
+        # The mask takes effect despite the file mount below it; control first.
+        readkey = "systemd-run --wait --pipe --uid=8383 --gid=8383 {} cat /run/secrets/app.pem"
+        machine.succeed(run(readkey.format("")))
+        machine.fail(run(readkey.format("-p InaccessiblePaths=-/run/secrets")))
         env = machine.succeed(run("systemctl show -p Environment revue"))
         assert "REVUE_WORKSPACE_ROOT=/var/lib/revue/repos" in env, env
 
