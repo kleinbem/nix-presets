@@ -17,6 +17,8 @@ let
   uid = 8383;
   home = "/var/lib/revue";
   reposDir = "${home}/repos";
+  # revue's own data directory (REVUE_DATA_DIR in its module).
+  dataDir = "${home}/.local/share/revue";
   skillsPath = "/var/lib/revue-skills";
   secretsPath = "/run/secrets/revue.env";
   hasSecrets = cfg.secretsFile != null;
@@ -80,7 +82,9 @@ in
       description = "Host directory of review skills (SKILL.md), mounted read-only.";
     };
     trustedRepos = lib.mkOption {
-      type = lib.types.listOf (lib.types.strMatching "[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+");
+      type = lib.types.listOf (
+        lib.types.strMatching "[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*"
+      );
       default = [ ];
       example = [ "kleinbem/nix-config" ];
       description = ''
@@ -102,6 +106,20 @@ in
 
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
+      {
+        # revue's sandbox lets it write only there; elsewhere it would fall
+        # back to an in-memory store without saying so.
+        assertions = [
+          {
+            assertion =
+              cfg.databaseUrl == null
+              || !(lib.hasPrefix "sqlite:" cfg.databaseUrl)
+              || lib.hasPrefix "sqlite://${dataDir}/" cfg.databaseUrl;
+            message = "my.containers.revue.databaseUrl: a SQLite database must live under ${dataDir}.";
+          }
+        ];
+      }
+
       (mkContainer {
         inherit config;
         name = "revue";
@@ -153,6 +171,15 @@ in
               ];
             };
 
+            # Sign agy in once: `machinectl shell revue /run/current-system/sw/bin/revue-agy-login`.
+            environment.systemPackages = [
+              pkgs.google-antigravity-cli
+              (pkgs.writeShellScriptBin "revue-agy-login" ''
+                exec ${pkgs.util-linux}/bin/runuser -u revue -- env HOME=${home} \
+                  ${lib.getExe pkgs.google-antigravity-cli} login --no-browser
+              '')
+            ];
+
             systemd = {
               # agy keeps its login in ~/.gemini (sign in once with
               # `antigravity-cli login --no-browser` as revue).
@@ -169,6 +196,16 @@ in
                   group = "revue";
                   mode = "0755";
                 };
+                "${home}/.claude".d = {
+                  user = "revue";
+                  group = "revue";
+                  mode = "0700";
+                };
+                "${home}/.claude.json".f = {
+                  user = "revue";
+                  group = "revue";
+                  mode = "0600";
+                };
                 "${home}/.gemini".d = {
                   user = "revue";
                   group = "revue";
@@ -181,11 +218,19 @@ in
                 };
               };
 
+              # The module lets the daemon write ~/.gemini; claude keeps its
+              # state in ~/.claude and ~/.claude.json.
+              services.revue.serviceConfig.ReadWritePaths = [
+                "${home}/.claude"
+                "${home}/.claude.json"
+              ];
+
               services.revue-mirror = lib.mkIf (cfg.trustedRepos != [ ]) {
                 description = "Mirror revue's trusted repositories at their default branch";
                 after = [ "network-online.target" ];
                 wants = [ "network-online.target" ];
                 path = [ pkgs.git ];
+                environment.GIT_TERMINAL_PROMPT = "0";
                 serviceConfig = {
                   Type = "oneshot";
                   User = "revue";
@@ -194,17 +239,28 @@ in
                   ReadWritePaths = [ reposDir ];
                   PrivateTmp = true;
                   NoNewPrivileges = true;
+                  TimeoutStartSec = "10min";
                 };
-                script = lib.concatMapStrings (repo: ''
-                  dir=${reposDir}/${repo}
-                  if [ -d "$dir/.git" ]; then
-                    git -C "$dir" fetch --depth 1 origin HEAD
-                    git -C "$dir" reset --hard FETCH_HEAD
-                  else
-                    mkdir -p "$(dirname "$dir")"
-                    git clone --depth 1 https://github.com/${repo}.git "$dir"
-                  fi
-                '') cfg.trustedRepos;
+                # One failing repo doesn't stop the others; a clone that broke
+                # off halfway is started again.
+                script = ''
+                  rc=0
+                  ${lib.concatMapStrings (repo: ''
+                    dir=${lib.escapeShellArg "${reposDir}/${repo}"}
+                    if [ -d "$dir/.git" ]; then
+                      if git -C "$dir" fetch --depth 1 origin HEAD; then
+                        git -C "$dir" reset --hard FETCH_HEAD || rc=1
+                      else
+                        rc=1
+                      fi
+                    else
+                      rm -rf "$dir"
+                      mkdir -p "$(dirname "$dir")"
+                      git clone --depth 1 ${lib.escapeShellArg "https://github.com/${repo}.git"} "$dir" || rc=1
+                    fi
+                  '') cfg.trustedRepos}
+                  exit "$rc"
+                '';
               };
               timers.revue-mirror = lib.mkIf (cfg.trustedRepos != [ ]) {
                 wantedBy = [ "timers.target" ];

@@ -1,7 +1,7 @@
 # NixOS VM test for containers/revue.nix: revue runs as its own user with the
 # host's data folder as home, answers allowed clients only, keeps its database
-# there, can write agy's login folder, reads skills read-only, and can't reach
-# its host.
+# there, can write its providers' state from inside its sandbox, reads skills
+# read-only, and can't reach its host.
 #   nix build .#checks.x86_64-linux.revue
 { pkgs, module }:
 let
@@ -71,10 +71,21 @@ pkgs.testers.runNixOSTest {
     with subtest("a client outside allowedClients is refused"):
         machine.fail("curl -sf -m 5 --interface 10.85.99.2 http://10.85.99.10:8383/health")
 
-    with subtest("agy's login folder is writable for revue, the skills are read-only"):
-        machine.succeed(run("runuser -u revue -- touch /var/lib/revue/.gemini/probe"))
+    def in_daemon(cmd):
+        # As revue, in the daemon's own mount namespace (its sandbox).
+        return run(
+            "bash -c 'nsenter -t $(systemctl show -p MainPID --value revue) -m -S 8383 -G 8383 "
+            + cmd + "'"
+        )
+
+    with subtest("inside the daemon's sandbox: provider state writable, the rest of home not"):
+        machine.succeed(in_daemon("touch /var/lib/revue/.gemini/probe"))
+        machine.succeed(in_daemon("touch /var/lib/revue/.claude/probe"))
+        machine.succeed(in_daemon("touch /var/lib/revue/.claude.json"))
+        machine.fail(in_daemon("touch /var/lib/revue/probe"))
         machine.succeed(run("test -f /var/lib/revue-skills/nix-style/SKILL.md"))
         machine.fail(run("touch /var/lib/revue-skills/probe"))
+        machine.succeed(run("test -x /run/current-system/sw/bin/revue-agy-login"))
 
     with subtest("the host is out of reach, its bridge address included"):
         lan = machine.succeed("ip -4 -o addr show eth1 | awk '{print $4}' | cut -d/ -f1").strip()
