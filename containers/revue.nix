@@ -59,7 +59,10 @@ in
     allowedClients = lib.mkOption {
       # Spliced into an nftables rule: IPv4 addresses or CIDRs only.
       type = lib.types.listOf (
-        lib.types.strMatching "([0-9]{1,3}\\.){3}[0-9]{1,3}(/([0-9]|[12][0-9]|3[0-2]))?"
+        let
+          octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
+        in
+        lib.types.strMatching "(${octet}\\.){3}${octet}(/([0-9]|[12][0-9]|3[0-2]))?"
       );
       default = [ ];
       example = [ "10.0.0.20" ];
@@ -334,9 +337,10 @@ in
                     [ -d "$d" ] || continue
                     case "''${d#${reposDir}/}" in
                       ${lib.concatStringsSep "|" (map lib.escapeShellArg cfg.trustedRepos)}) ;;
-                      *) rm -rf "$d" ;;
+                      *) rm -rf "$d" || rc=1 ;;
                     esac
                   done
+                  rmdir --ignore-fail-on-non-empty ${reposDir}/*/ 2>/dev/null || true
                   exit "$rc"
                 '';
               };
