@@ -127,6 +127,10 @@ in
         # tracking: kleinbem-dev/revue#120
         assertions = [
           {
+            assertion = !cfg.databaseFromSecrets || hasSecrets;
+            message = "my.containers.revue.databaseFromSecrets needs secretsFile, which holds DATABASE_URL.";
+          }
+          {
             assertion =
               cfg.databaseUrl == null
               || (
@@ -195,6 +199,7 @@ in
               pkgs.google-antigravity-cli
               # Clean environment: not root's working directory, runtime dir or D-Bus.
               (pkgs.writeShellScriptBin "revue-agy-login" ''
+                set -euo pipefail
                 cd ${home}
                 exec ${pkgs.util-linux}/bin/runuser -u revue -- \
                   env -i HOME=${home} USER=revue LOGNAME=revue PATH="$PATH" TERM="''${TERM:-xterm}" \
@@ -277,6 +282,14 @@ in
                   Group = "revue";
                   ProtectSystem = "strict";
                   ReadWritePaths = [ reposDir ];
+                  # It talks to the network as revue: keep the logins and the
+                  # database out of its reach.
+                  InaccessiblePaths = [
+                    "-${home}/.gemini"
+                    "-${home}/.claude"
+                    "-${home}/.cache"
+                    "-${home}/.local"
+                  ];
                   PrivateTmp = true;
                   NoNewPrivileges = true;
                   TimeoutStartSec = "10min";

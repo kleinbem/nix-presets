@@ -114,6 +114,8 @@ pkgs.testers.runNixOSTest {
         machine.succeed("test -f /srv/revue/repos/kleinbem/demo/.semgrep/rule.yml")
         machine.succeed("git -c 'safe.directory=*' -C /srv/revue/repos/kleinbem/demo fsck --no-dangling")
         machine.fail("test -e /srv/revue/repos/kleinbem/stale")
+        props = machine.succeed(run("systemctl show -p InaccessiblePaths revue-mirror"))
+        assert "/var/lib/revue/.gemini" in props, props
         env = machine.succeed(run("systemctl show -p Environment revue"))
         assert "REVUE_WORKSPACE_ROOT=/var/lib/revue/repos" in env, env
 
