@@ -39,6 +39,7 @@ pkgs.testers.runNixOSTest {
         };
         # A listener the container must not reach.
         services.openssh.enable = true;
+        environment.systemPackages = [ pkgs.git ];
 
         my.containers.revue = {
           enable = true;
@@ -47,6 +48,8 @@ pkgs.testers.runNixOSTest {
           skillsDir = "${skills}";
           allowedClients = [ "10.85.99.1" ];
           settings.providers.cascade = [ "claude" ];
+          # Served from a local bare repo, see the mirror subtest.
+          trustedRepos = [ "kleinbem/demo" ];
         };
       };
     };
@@ -89,6 +92,29 @@ pkgs.testers.runNixOSTest {
         machine.succeed(run("test -f /var/lib/revue-skills/nix-style/SKILL.md"))
         machine.fail(run("touch /var/lib/revue-skills/probe"))
         machine.succeed(run("test -x /run/current-system/sw/bin/revue-agy-login"))
+
+    with subtest("the mirror clones trusted repos, repairs a broken one, drops unlisted ones"):
+        # A bare repo in revue's home stands in for GitHub.
+        machine.succeed(
+            "mkdir -p /tmp/w/.semgrep && echo 'rules: []' > /tmp/w/.semgrep/rule.yml"
+            " && git -C /tmp/w init -q -b main && git -C /tmp/w add -A"
+            " && git -C /tmp/w -c user.name=t -c user.email=t@t commit -qm init"
+            " && git clone -q --bare /tmp/w /srv/revue/fake/demo.git"
+            " && printf '[url \"file:///var/lib/revue/fake/\"]\\n\\tinsteadOf = https://github.com/kleinbem/\\n' > /srv/revue/.gitconfig"
+            " && chown -R 8383:8383 /srv/revue/fake /srv/revue/.gitconfig"
+        )
+        machine.succeed(run("systemctl start revue-mirror"))
+        machine.succeed("test -f /srv/revue/repos/kleinbem/demo/.semgrep/rule.yml")
+        machine.succeed(
+            "rm -rf /srv/revue/repos/kleinbem/demo/.git/objects"
+            " && mkdir -p /srv/revue/repos/kleinbem/stale && chown -R 8383:8383 /srv/revue/repos"
+        )
+        machine.succeed(run("systemctl start revue-mirror"))
+        machine.succeed("test -f /srv/revue/repos/kleinbem/demo/.semgrep/rule.yml")
+        machine.succeed("git -c 'safe.directory=*' -C /srv/revue/repos/kleinbem/demo fsck --no-dangling")
+        machine.fail("test -e /srv/revue/repos/kleinbem/stale")
+        env = machine.succeed(run("systemctl show -p Environment revue"))
+        assert "REVUE_WORKSPACE_ROOT=/var/lib/revue/repos" in env, env
 
     with subtest("the host is out of reach, its bridge address included"):
         lan = machine.succeed("ip -4 -o addr show eth1 | awk 'NR==1 {print $4}' | cut -d/ -f1").strip()

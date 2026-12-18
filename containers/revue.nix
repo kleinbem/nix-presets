@@ -72,7 +72,7 @@ in
     secretsFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "Host path of the environment file (REVUE_WEBHOOK_SECRET, REVUE_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, ...).";
+      description = "Host path of the environment file (REVUE_WEBHOOK_SECRET, REVUE_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, ...). Set the database with databaseUrl, not DATABASE_URL here.";
     };
     settings = lib.mkOption {
       type = lib.types.nullOr (pkgs.formats.yaml { }).type;
@@ -125,13 +125,8 @@ in
             assertion =
               cfg.databaseUrl == null
               || !(lib.hasPrefix "sqlite:" cfg.databaseUrl)
-              || (
-                lib.hasPrefix "sqlite://${dataDir}/" cfg.databaseUrl
-                && !(lib.hasInfix "/.." cfg.databaseUrl)
-                && sqliteFile != ""
-                && !(lib.hasSuffix "/" sqliteFile)
-              );
-            message = "my.containers.revue.databaseUrl: a SQLite database must live under ${dataDir}.";
+              || (sqliteFile != null && builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" sqliteFile != null);
+            message = "my.containers.revue.databaseUrl: a SQLite database must be a plain file name under ${dataDir}.";
           }
         ];
       }
@@ -250,7 +245,10 @@ in
                 after = [ "network-online.target" ];
                 wants = [ "network-online.target" ];
                 path = [ pkgs.git ];
-                environment.GIT_TERMINAL_PROMPT = "0";
+                environment = {
+                  GIT_TERMINAL_PROMPT = "0";
+                  SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+                };
                 serviceConfig = {
                   Type = "oneshot";
                   User = "revue";
@@ -267,26 +265,38 @@ in
                   rc=0
                   ${lib.concatMapStrings (repo: ''
                     dir=${lib.escapeShellArg "${reposDir}/${repo}"}
-                    if git -C "$dir" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
-                      && git -C "$dir" remote get-url origin >/dev/null 2>&1; then
-                      if git -C "$dir" fetch --depth 1 origin HEAD; then
-                        { git -C "$dir" reset --hard FETCH_HEAD && git -C "$dir" clean -fdx; } || rc=1
+                    url=${lib.escapeShellArg "https://github.com/${repo}.git"}
+                    if ! { git -C "$dir" fetch --depth 1 origin HEAD \
+                      && git -C "$dir" reset --hard FETCH_HEAD \
+                      && git -C "$dir" clean -fdx; } >/dev/null 2>&1; then
+                      # Missing, or broken (a clone cut off midway): clone afresh
+                      # next to it and swap it in only when complete.
+                      rm -rf "$dir.new"
+                      mkdir -p "$(dirname "$dir")"
+                      if git clone --depth 1 "$url" "$dir.new"; then
+                        rm -rf "$dir"
+                        mv "$dir.new" "$dir"
                       else
+                        rm -rf "$dir.new"
                         rc=1
                       fi
-                    else
-                      rm -rf "$dir"
-                      mkdir -p "$(dirname "$dir")"
-                      git clone --depth 1 ${lib.escapeShellArg "https://github.com/${repo}.git"} "$dir" || rc=1
                     fi
                   '') cfg.trustedRepos}
+                  # A repo no longer listed stops supplying trusted rules.
+                  for d in ${reposDir}/*/*; do
+                    [ -d "$d" ] || continue
+                    case "''${d#${reposDir}/}" in
+                      ${lib.concatStringsSep "|" (map lib.escapeShellArg cfg.trustedRepos)}) ;;
+                      *) rm -rf "$d" ;;
+                    esac
+                  done
                   exit "$rc"
                 '';
               };
               timers.revue-mirror = lib.mkIf (cfg.trustedRepos != [ ]) {
                 wantedBy = [ "timers.target" ];
                 timerConfig = {
-                  OnBootSec = "1min";
+                  OnBootSec = "0s";
                   OnUnitActiveSec = "1h";
                 };
               };
