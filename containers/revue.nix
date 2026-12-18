@@ -157,7 +157,14 @@ in
                 path: builtins.match "/run/secrets/[A-Za-z0-9_][A-Za-z0-9_.-]*" path != null && path != secretsPath
               ) (lib.attrNames cfg.secretFiles)
               && lib.all (
-                hostPath: lib.hasPrefix "/" hostPath && !(lib.hasPrefix "${builtins.storeDir}/" hostPath)
+                hostPath:
+                let
+                  segments = lib.tail (lib.splitString "/" hostPath);
+                in
+                lib.hasPrefix "/" hostPath
+                && segments != [ ]
+                && lib.all (seg: builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" seg != null) segments
+                && !(lib.hasPrefix "${builtins.storeDir}/" hostPath)
               ) (lib.attrValues cfg.secretFiles);
             message = "my.containers.revue.secretFiles: container paths are /run/secrets/<name> (not ${secretsPath}), host paths absolute and outside ${builtins.storeDir}.";
           }
@@ -330,8 +337,9 @@ in
                     "-${home}/.cache"
                     "-${home}/.local"
                   ]
-                  # The GitHub App key and the like.
-                  ++ map (path: "-${path}") (lib.attrNames cfg.secretFiles);
+                  # The GitHub App key and the like: always mounted, so no "-",
+                  # and revue-mirror fails closed if masking them fails.
+                  ++ lib.attrNames cfg.secretFiles;
                   PrivateTmp = true;
                   NoNewPrivileges = true;
                   TimeoutStartSec = "10min";
