@@ -202,7 +202,7 @@ in
                 set -euo pipefail
                 cd ${home}
                 exec ${pkgs.util-linux}/bin/runuser -u revue -- \
-                  env -i HOME=${home} USER=revue LOGNAME=revue PATH="$PATH" TERM="''${TERM:-xterm}" \
+                  env -i HOME=${home} USER=revue LOGNAME=revue PATH="/run/current-system/sw/bin:$PATH" TERM="''${TERM:-xterm}" \
                   SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
                   ${lib.getExe pkgs.google-antigravity-cli} login --no-browser
               '')
