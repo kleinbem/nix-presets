@@ -1,0 +1,23 @@
+name: Image bump
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Report only, open no PRs
+        type: boolean
+        default: false
+  schedule:
+    - cron: '45 4 * * *'
+
+# Image tags in Nix/just files marked `# image-bump: <scheme>`: one PR per
+# image with a newer tag. Shared: kleinbem/actions' image-bump.
+permissions: {}
+
+jobs:
+  image-bump:
+    uses: kleinbem/actions/.github/workflows/image-bump.yaml@d5aec5d8fbed30867e0b2c1d781992844240ee1e # v1.10.0
+    with:
+      dry-run: ${{ inputs.dry-run || false }}
+    secrets:
+      app-id: ${{ secrets.APP_ID }}
+      app-private-key: ${{ secrets.APP_PRIVATE_KEY }}
