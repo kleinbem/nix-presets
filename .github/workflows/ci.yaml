@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: kleinbem/actions/nix-setup@d5aec5d8fbed30867e0b2c1d781992844240ee1e # v1.10.0
+      - uses: kleinbem/actions/nix-setup@f5247b1f4cfc750c0379c92b2c60abf1ef8902af # v1.11.0
         with:
           nix-path: nixpkgs=channel:nixos-unstable
           # Read-only Attic over NetBird; skipped when the secrets are
