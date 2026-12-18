@@ -57,7 +57,10 @@ in
       description = "Public domain (terminated by the Caddy reverse proxy).";
     };
     allowedClients = lib.mkOption {
-      type = lib.types.listOf lib.types.str;
+      # Spliced into an nftables rule: IPv4 addresses or CIDRs only.
+      type = lib.types.listOf (
+        lib.types.strMatching "([0-9]{1,3}\\.){3}[0-9]{1,3}(/([0-9]|[12][0-9]|3[0-2]))?"
+      );
       default = [ ];
       example = [ "10.0.0.20" ];
       description = ''
@@ -116,7 +119,10 @@ in
   }
   # It reaches only the forges and model APIs on the internet.
   // lib.recursiveUpdate (self.inputs.nix-gantry.lib.egressOptions { inherit lib; }) {
-    egress.allowGateway.default = false;
+    egress = {
+      restrictLan.default = true;
+      allowGateway.default = false;
+    };
   };
 
   config = lib.mkIf cfg.enable (
@@ -202,7 +208,7 @@ in
                 set -euo pipefail
                 cd ${home}
                 exec ${pkgs.util-linux}/bin/runuser -u revue -- \
-                  env -i HOME=${home} USER=revue LOGNAME=revue PATH="/run/current-system/sw/bin:$PATH" TERM="''${TERM:-xterm}" \
+                  env -i HOME=${home} XDG_CACHE_HOME=${home}/.cache USER=revue LOGNAME=revue PATH=/run/current-system/sw/bin TERM="''${TERM:-xterm}" \
                   SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
                   ${lib.getExe pkgs.google-antigravity-cli} login --no-browser
               '')
