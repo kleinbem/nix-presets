@@ -127,7 +127,8 @@ in
         cfg = {
           inherit (cfg) autoStart ip memoryLimit;
           inherit (cfg) hostDataDir;
-          tls = {
+          # The sidecar is always on; the rest comes from my.containers.langfuse.tls.
+          tls = cfg.tls // {
             enable = true;
             serverPort = 3000;
           };
