@@ -1,0 +1,89 @@
+# NixOS VM test for containers/revue.nix: revue runs as its own user with the
+# host's data folder as home, answers allowed clients only, keeps its database
+# there, can write agy's login folder, reads skills read-only, and can't reach
+# its host.
+#   nix build .#checks.x86_64-linux.revue
+{ pkgs, module }:
+let
+  skills = pkgs.writeTextDir "nix-style/SKILL.md" "Prefer lib.mkIf over if-then-else in config.\n";
+in
+pkgs.testers.runNixOSTest {
+  name = "revue";
+
+  nodes.machine =
+    { lib, ... }:
+    {
+      imports = [ module ];
+
+      options.my = {
+        network.bridge = lib.mkOption { default = "br0"; };
+        hardware.gpuRenderNode = lib.mkOption { default = null; };
+      };
+
+      config = {
+        virtualisation.memorySize = 2048;
+        networking = {
+          bridges.br0.interfaces = [ ];
+          interfaces.br0.ipv4.addresses = [
+            {
+              address = "10.85.99.1";
+              prefixLength = 24;
+            }
+            # A second source on the bridge that isn't an allowed client.
+            {
+              address = "10.85.99.2";
+              prefixLength = 24;
+            }
+          ];
+          nftables.enable = true;
+        };
+        # A listener the container must not reach.
+        services.openssh.enable = true;
+
+        my.containers.revue = {
+          enable = true;
+          ip = "10.85.99.10/24";
+          hostDataDir = "/srv/revue";
+          skillsDir = "${skills}";
+          allowedClients = [ "10.85.99.1" ];
+          settings.providers.cascade = [ "claude" ];
+        };
+      };
+    };
+
+  testScript = ''
+    def run(cmd):
+        return f"nixos-container run revue -- {cmd}"
+
+    machine.wait_for_unit("container@revue.service")
+    machine.wait_for_unit("sshd.service")
+    machine.wait_until_succeeds(
+        "curl -sf --interface 10.85.99.1 http://10.85.99.10:8383/health", timeout=180
+    )
+
+    with subtest("revue runs as its own user, its database in the host's folder"):
+        user = machine.succeed(run("systemctl show -p User --value revue")).strip()
+        assert user == "revue", user
+        machine.wait_until_succeeds("test -f /srv/revue/.local/share/revue/revue.db", timeout=60)
+        owner = machine.succeed("stat -c %u /srv/revue/.local/share/revue/revue.db").strip()
+        assert owner == "8383", owner
+
+    with subtest("a client outside allowedClients is refused"):
+        machine.fail("curl -sf -m 5 --interface 10.85.99.2 http://10.85.99.10:8383/health")
+
+    with subtest("agy's login folder is writable for revue, the skills are read-only"):
+        machine.succeed(run("runuser -u revue -- touch /var/lib/revue/.gemini/probe"))
+        machine.succeed(run("test -f /var/lib/revue-skills/nix-style/SKILL.md"))
+        machine.fail(run("touch /var/lib/revue-skills/probe"))
+
+    with subtest("the host is out of reach, its bridge address included"):
+        lan = machine.succeed("ip -4 -o addr show eth1 | awk '{print $4}' | cut -d/ -f1").strip()
+        for addr in ["10.85.99.1", lan]:
+            rc = machine.execute(run(f"timeout 5 bash -c 'exec 3<>/dev/tcp/{addr}/22'"))[0]
+            assert rc != 0, f"the container reached the host's {addr}"
+
+    with subtest("control: without the host's egress table the bridge address answers"):
+        machine.succeed("nft delete table inet zt-revue-egress")
+        machine.succeed(run("timeout 5 bash -c 'exec 3<>/dev/tcp/10.85.99.1/22'"))
+  '';
+}
