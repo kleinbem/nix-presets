@@ -91,7 +91,8 @@ in
       description = ''
         Files the environment file points at (e.g. GITHUB_APP_PRIVATE_KEY_FILE),
         as container path = host path, mounted read-only. The daemon reads
-        them as uid 8383, so they must be readable by it on the host.
+        them as uid 8383, so they must be readable by it on the host, and so
+        can its provider CLIs (tracking: kleinbem-dev/revue#121).
       '';
     };
     settings = lib.mkOption {
@@ -147,6 +148,22 @@ in
         # back to an in-memory store without saying so.
         # tracking: kleinbem-dev/revue#120
         assertions = [
+          {
+            # Absolute, plain paths outside revue's own mounts: they also go
+            # into revue-mirror's InaccessiblePaths.
+            assertion = lib.all (
+              path:
+              builtins.match "/[A-Za-z0-9_./-]+" path != null
+              && !(lib.hasInfix "/.." path)
+              && !(lib.elem path [
+                home
+                skillsPath
+                secretsPath
+              ])
+              && !(lib.hasPrefix "${home}/" path)
+            ) (lib.attrNames cfg.secretFiles);
+            message = "my.containers.revue.secretFiles: container paths must be absolute plain paths outside ${home}, ${skillsPath} and ${secretsPath}.";
+          }
           {
             assertion = !cfg.databaseFromSecrets || hasSecrets;
             message = "my.containers.revue.databaseFromSecrets needs secretsFile, which holds DATABASE_URL.";
