@@ -163,10 +163,10 @@ in
                 in
                 lib.hasPrefix "/" hostPath
                 && segments != [ ]
-                && lib.all (seg: builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" seg != null) segments
+                && lib.all (seg: builtins.match "[A-Za-z0-9_.-]+" seg != null && seg != "." && seg != "..") segments
                 && !(lib.hasPrefix "${builtins.storeDir}/" hostPath)
               ) (lib.attrValues cfg.secretFiles);
-            message = "my.containers.revue.secretFiles: container paths are /run/secrets/<name> (not ${secretsPath}), host paths absolute and outside ${builtins.storeDir}.";
+            message = "my.containers.revue.secretFiles: container paths are /run/secrets/<name> (not ${secretsPath}), host paths absolute, without empty, . or .. segments, and outside ${builtins.storeDir}.";
           }
           {
             assertion = !cfg.databaseFromSecrets || hasSecrets;
@@ -336,10 +336,10 @@ in
                     "-${home}/.semgrep"
                     "-${home}/.cache"
                     "-${home}/.local"
-                  ]
-                  # The GitHub App key and the like: always mounted, so no "-",
-                  # and revue-mirror fails closed if masking them fails.
-                  ++ lib.attrNames cfg.secretFiles;
+                    # The env file and secretFiles (the GitHub App key): all of
+                    # /run/secrets, so the closure needn't know the host's mounts.
+                    "-/run/secrets"
+                  ];
                   PrivateTmp = true;
                   NoNewPrivileges = true;
                   TimeoutStartSec = "10min";

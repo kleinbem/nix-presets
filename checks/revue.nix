@@ -124,7 +124,7 @@ pkgs.testers.runNixOSTest {
         machine.fail("test -e /srv/revue/repos/kleinbem/stale")
         props = machine.succeed(run("systemctl show -p InaccessiblePaths revue-mirror"))
         assert "/var/lib/revue/.gemini" in props, props
-        assert "/run/secrets/app.pem" in props, props
+        assert "/run/secrets" in props, props
         env = machine.succeed(run("systemctl show -p Environment revue"))
         assert "REVUE_WORKSPACE_ROOT=/var/lib/revue/repos" in env, env
 
