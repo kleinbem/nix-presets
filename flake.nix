@@ -211,6 +211,11 @@
                 module = self.nixosModules.photo-frame-container;
               };
 
+              revue = import ./checks/revue.nix {
+                inherit pkgs;
+                module = self.nixosModules.revue;
+              };
+
               dashboard-foyer = import ./checks/dashboard-foyer.nix {
                 inherit pkgs;
                 module = self.nixosModules.dashboard-foyer;

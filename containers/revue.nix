@@ -11,123 +11,367 @@
 let
   cfg = config.my.containers.revue;
   inherit (self.lib) mkContainer;
-  tlsOpts = import ../lib/tls-options.nix { inherit lib; };
 
-  revuePkg =
-    if inputs ? revue && inputs.revue ? packages then
-      inputs.revue.packages.${pkgs.system}.default
-    else
-      pkgs.revue or (pkgs.writeShellScriptBin "revue" "echo 'revue package not provided' && exit 1");
-
-  hasSecrets = cfg.secretsFile != null;
+  # revue runs as this user; its home is the host's hostDataDir, so the
+  # database, agy's login and the repo mirror persist with it.
+  uid = 8383;
+  home = "/var/lib/revue";
+  reposDir = "${home}/repos";
+  # revue's own data directory (REVUE_DATA_DIR in its module).
+  dataDir = "${home}/.local/share/revue";
+  skillsPath = "/var/lib/revue-skills";
   secretsPath = "/run/secrets/revue.env";
+  hasSecrets = cfg.secretsFile != null;
+  # The SQLite file on the host: the default, or one under dataDir named by databaseUrl.
+  sqliteFile =
+    if cfg.databaseFromSecrets then
+      null
+    else if cfg.databaseUrl == null then
+      "revue.db"
+    else if lib.hasPrefix "sqlite://${dataDir}/" cfg.databaseUrl then
+      lib.head (lib.splitString "?" (lib.removePrefix "sqlite://${dataDir}/" cfg.databaseUrl))
+    else
+      null;
 in
 {
   imports = [ ../nixosModules/backup-engine ];
 
   options.my.containers.revue = {
-    enable = lib.mkEnableOption "Revue AI Code Review daemon container";
+    enable = lib.mkEnableOption "revue, the AI pull request reviewer, in a container";
     ip = lib.mkOption {
       type = lib.types.str;
-      description = "Container IP on the cbr0 bridge.";
+      description = "Container IP on the bridge.";
     };
     hostDataDir = lib.mkOption {
       type = lib.types.str;
       default = "/var/lib/images/revue";
-      description = "Host directory holding persistent state (SQLite database, cache).";
+      description = "Host directory that becomes revue's home: database, agy login, repo mirror.";
     };
     port = lib.mkOption {
       type = lib.types.port;
       default = 8383;
-      description = "Port the revue daemon listens on.";
     };
     domain = lib.mkOption {
       type = lib.types.str;
       default = "revue.kleinbem.dev";
-      description = "Public domain (terminated by Caddy reverse proxy).";
+      description = "Public domain (terminated by the Caddy reverse proxy).";
+    };
+    allowedClients = lib.mkOption {
+      # Spliced into an nftables rule: IPv4 addresses or CIDRs only.
+      type = lib.types.listOf (
+        let
+          octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
+        in
+        lib.types.strMatching "(${octet}\\.){3}${octet}(/([0-9]|[12][0-9]|3[0-2]))?"
+      );
+      default = [ ];
+      example = [ "10.0.0.20" ];
+      description = ''
+        IPv4 addresses or CIDRs allowed to reach the dashboard and webhook
+        port, e.g. the reverse proxy's. Empty accepts any client that can
+        reach the container.
+      '';
     };
     memoryLimit = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
-      default = "1G";
-      description = "Systemd memory ceiling for the container.";
+      default = "2G";
+      description = "Memory ceiling for the container; the provider CLIs run inside it.";
     };
     secretsFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "Host path to sops-backed environment file (e.g. REVUE_WEBHOOK_SECRET=..., DATABASE_URL=...).";
+      description = "Host path of the environment file (REVUE_WEBHOOK_SECRET, REVUE_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, ...; DATABASE_URL with databaseFromSecrets).";
     };
-    meshLlmUrl = lib.mkOption {
-      type = lib.types.str;
-      default = "http://10.0.0.12:9337/v1";
-      description = "OpenAI-compatible REST API endpoint for fleet GPU inference.";
+    settings = lib.mkOption {
+      type = lib.types.nullOr (pkgs.formats.yaml { }).type;
+      default = null;
+      description = "revue's `.revue.yaml` settings (`services.revue.settings`). World-readable: no secrets.";
+    };
+    claudeModel = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Model for the Claude CLI provider; null follows the subscription's default.";
+    };
+    skillsDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = "Host directory of review skills (SKILL.md), mounted read-only.";
+    };
+    trustedRepos = lib.mkOption {
+      # owner/name, without .git: the clone URL and revue's lookup add nothing.
+      type = lib.types.listOf (
+        lib.types.addCheck (lib.types.strMatching "[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*") (
+          s: !(lib.hasSuffix ".git" s)
+        )
+      );
+      default = [ ];
+      example = [ "kleinbem/nix-config" ];
+      description = ''
+        Public GitHub repositories mirrored at their default branch, so revue
+        runs Semgrep Pass 0 with the repository's own rules (.semgrep/) from a
+        trusted checkout, never from the pull request.
+      '';
     };
     databaseUrl = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "Database URL (sqlite:///var/lib/revue/revue.db?mode=rwc or postgres://...). If null, defaults to embedded SQLite unless supplied in secretsFile.";
+      example = "sqlite:///var/lib/revue/.local/share/revue/reviews.db?mode=rwc";
+      description = "A SQLite URL under revue's data directory; null keeps the default one there. It ends up in the Nix store: for PostgreSQL use databaseFromSecrets.";
     };
+    databaseFromSecrets = lib.mkEnableOption "taking DATABASE_URL (e.g. PostgreSQL with credentials) from secretsFile instead of a SQLite file in revue's home";
   }
-  // tlsOpts;
+  # It reaches only the forges and model APIs on the internet.
+  // lib.recursiveUpdate (self.inputs.nix-gantry.lib.egressOptions { inherit lib; }) {
+    egress = {
+      restrictLan.default = true;
+      allowGateway.default = false;
+    };
+  };
 
   config = lib.mkIf cfg.enable (
     lib.mkMerge [
+      {
+        # revue's sandbox lets it write only there; elsewhere it would fall
+        # back to an in-memory store without saying so.
+        # tracking: kleinbem-dev/revue#120
+        assertions = [
+          {
+            assertion = !cfg.databaseFromSecrets || hasSecrets;
+            message = "my.containers.revue.databaseFromSecrets needs secretsFile, which holds DATABASE_URL.";
+          }
+          {
+            assertion =
+              cfg.databaseUrl == null
+              || (
+                !cfg.databaseFromSecrets
+                && sqliteFile != null
+                && builtins.match "[A-Za-z0-9_][A-Za-z0-9_.-]*" sqliteFile != null
+              );
+            message = "my.containers.revue.databaseUrl: only a SQLite file directly under ${dataDir} (PostgreSQL goes in secretsFile with databaseFromSecrets).";
+          }
+        ];
+      }
+
       (mkContainer {
         inherit config;
         name = "revue";
-        inherit cfg;
+        cfg = cfg // {
+          dataDirOwner = uid;
+          dataDirGroup = uid;
+        };
         inherit (cfg) secretsFile;
         secretsFilePath = secretsPath;
-        subDirs = [ "data" ];
         bindMounts = {
-          "/var/lib/revue" = {
-            hostPath = "${cfg.hostDataDir}/data";
+          ${home} = {
+            hostPath = cfg.hostDataDir;
             isReadOnly = false;
           };
-        };
-        innerConfig = {
-          systemd.services.revue = {
-            description = "Revue AI Code Review Daemon";
-            wantedBy = [ "multi-user.target" ];
-            after = [ "network.target" ];
-            # Same tools as revue's own NixOS module: git and jj fetch the PR tree,
-            # openssl signs the GitHub App token.
-            path = [
-              pkgs.git
-              pkgs.jujutsu
-              pkgs.bash
-              pkgs.openssl
-            ];
-            environment = {
-              MESH_LLM_URL = cfg.meshLlmUrl;
-            }
-            // lib.optionalAttrs (cfg.databaseUrl != null) {
-              DATABASE_URL = cfg.databaseUrl;
-            }
-            // lib.optionalAttrs (cfg.databaseUrl == null && !hasSecrets) {
-              DATABASE_URL = "sqlite:///var/lib/revue/revue.db?mode=rwc";
-            };
-            serviceConfig = {
-              Type = "simple";
-              ExecStart = "${revuePkg}/bin/revue daemon --listen 0.0.0.0:${toString cfg.port}";
-              Restart = "always";
-              RestartSec = "5s";
-              StateDirectory = "revue";
-              WorkingDirectory = "/var/lib/revue";
-              EnvironmentFile = lib.optional hasSecrets secretsPath;
-            };
+        }
+        // lib.optionalAttrs (cfg.skillsDir != null) {
+          ${skillsPath} = {
+            hostPath = cfg.skillsDir;
+            isReadOnly = true;
           };
-
-          networking.firewall.allowedTCPPorts = [ cfg.port ];
         };
+        innerConfig =
+          { pkgs, ... }:
+          {
+            imports = [ inputs.revue.nixosModules.default ];
+            nixpkgs.overlays = [ inputs.nix-packages.overlays.default ];
+
+            users = {
+              users.revue = {
+                inherit uid home;
+                isSystemUser = true;
+                group = "revue";
+              };
+              groups.revue.gid = uid;
+            };
+
+            services.revue = {
+              enable = true;
+              user = "revue";
+              listen = "0.0.0.0:${toString cfg.port}";
+              inherit (cfg) settings claudeModel databaseUrl;
+              environmentFile = lib.mkIf hasSecrets secretsPath;
+              skillsDir = lib.mkIf (cfg.skillsDir != null) skillsPath;
+              workspaceRoot = lib.mkIf (cfg.trustedRepos != [ ]) reposDir;
+              extraPackages = [
+                pkgs.semgrep
+                pkgs.google-antigravity-cli
+                pkgs.claude-code
+              ];
+            };
+
+            # Sign agy in once: `machinectl shell revue /run/current-system/sw/bin/revue-agy-login`.
+            environment.systemPackages = [
+              pkgs.google-antigravity-cli
+              # Clean environment: not root's working directory, runtime dir or D-Bus.
+              (pkgs.writeShellScriptBin "revue-agy-login" ''
+                set -euo pipefail
+                cd ${home}
+                exec ${pkgs.util-linux}/bin/runuser -u revue -- \
+                  env -i HOME=${home} XDG_CACHE_HOME=${home}/.cache USER=revue LOGNAME=revue PATH=/run/current-system/sw/bin TERM="''${TERM:-xterm}" \
+                  SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
+                  ${lib.getExe pkgs.google-antigravity-cli} login --no-browser
+              '')
+            ];
+
+            systemd = {
+              # agy keeps its login in ~/.gemini (sign in once with
+              # `antigravity-cli login --no-browser` as revue).
+              # Every level owned by revue: tmpfiles won't create root-owned
+              # directories inside a home owned by someone else.
+              tmpfiles.settings."10-revue-home" = {
+                "${home}/.local".d = {
+                  user = "revue";
+                  group = "revue";
+                  mode = "0755";
+                };
+                "${home}/.local/share".d = {
+                  user = "revue";
+                  group = "revue";
+                  mode = "0755";
+                };
+                "${home}/.cache".d = {
+                  user = "revue";
+                  group = "revue";
+                  mode = "0700";
+                };
+                "${home}/.semgrep".d = {
+                  user = "revue";
+                  group = "revue";
+                  mode = "0700";
+                };
+                "${home}/.claude".d = {
+                  user = "revue";
+                  group = "revue";
+                  mode = "0700";
+                };
+                "${home}/.gemini".d = {
+                  user = "revue";
+                  group = "revue";
+                  mode = "0700";
+                };
+                ${reposDir}.d = {
+                  user = "revue";
+                  group = "revue";
+                  mode = "0755";
+                };
+              };
+
+              # The module lets the daemon write ~/.gemini. claude keeps all of
+              # its state, .claude.json too, in CLAUDE_CONFIG_DIR, a folder it
+              # can write and rename files in; semgrep writes ~/.semgrep, the
+              # caches go to ~/.cache.
+              services.revue = {
+                environment = {
+                  CLAUDE_CONFIG_DIR = "${home}/.claude";
+                  XDG_CACHE_HOME = "${home}/.cache";
+                };
+                serviceConfig.ReadWritePaths = [
+                  "${home}/.cache"
+                  "${home}/.claude"
+                  "${home}/.semgrep"
+                ];
+              };
+
+              services.revue-mirror = lib.mkIf (cfg.trustedRepos != [ ]) {
+                description = "Mirror revue's trusted repositories at their default branch";
+                after = [ "network-online.target" ];
+                wants = [ "network-online.target" ];
+                path = [ pkgs.git ];
+                environment = {
+                  GIT_TERMINAL_PROMPT = "0";
+                  SSL_CERT_FILE = "/etc/ssl/certs/ca-certificates.crt";
+                };
+                serviceConfig = {
+                  Type = "oneshot";
+                  User = "revue";
+                  Group = "revue";
+                  ProtectSystem = "strict";
+                  ReadWritePaths = [ reposDir ];
+                  # It talks to the network as revue: keep the logins and the
+                  # database out of its reach.
+                  InaccessiblePaths = [
+                    "-${home}/.gemini"
+                    "-${home}/.claude"
+                    "-${home}/.semgrep"
+                    "-${home}/.cache"
+                    "-${home}/.local"
+                  ];
+                  PrivateTmp = true;
+                  NoNewPrivileges = true;
+                  TimeoutStartSec = "10min";
+                };
+                # One failing repo doesn't stop the others; a clone that broke
+                # off halfway is started again.
+                script = ''
+                  rc=0
+                  # Hidden, so the owner/name glob below never sees it.
+                  staging=${reposDir}/.staging
+                  rm -rf "$staging" "$staging.old"
+                  ${lib.concatMapStrings (repo: ''
+                    dir=${lib.escapeShellArg "${reposDir}/${repo}"}
+                    url=${lib.escapeShellArg "https://github.com/${repo}.git"}
+                    if ! { git -C "$dir" fetch --depth 1 origin HEAD \
+                      && git -C "$dir" reset --hard FETCH_HEAD \
+                      && git -C "$dir" clean -fdx; } >/dev/null 2>&1; then
+                      # Missing, or broken (a clone cut off midway): clone afresh
+                      # into the hidden staging dir and swap it in when complete.
+                      rm -rf "$staging"
+                      mkdir -p "$(dirname "$dir")"
+                      if git clone --depth 1 "$url" "$staging"; then
+                        # Swap first, delete after: never a moment without a checkout.
+                        if [ -e "$dir" ]; then mv "$dir" "$staging.old"; fi
+                        mv "$staging" "$dir"
+                        rm -rf "$staging.old" || rc=1
+                      else
+                        rm -rf "$staging"
+                        rc=1
+                      fi
+                    fi
+                  '') cfg.trustedRepos}
+                  # A repo no longer listed stops supplying trusted rules.
+                  for d in ${reposDir}/*/*; do
+                    [ -d "$d" ] || continue
+                    case "''${d#${reposDir}/}" in
+                      ${lib.concatStringsSep "|" (map lib.escapeShellArg cfg.trustedRepos)}) ;;
+                      *) rm -rf "$d" || rc=1 ;;
+                    esac
+                  done
+                  rmdir --ignore-fail-on-non-empty ${reposDir}/*/ 2>/dev/null || true
+                  exit "$rc"
+                '';
+              };
+              timers.revue-mirror = lib.mkIf (cfg.trustedRepos != [ ]) {
+                wantedBy = [ "timers.target" ];
+                timerConfig = {
+                  OnBootSec = "0s";
+                  # Also counts from a failed run, e.g. at boot before the network.
+                  OnUnitInactiveSec = "1h";
+                };
+              };
+            };
+
+            networking.firewall =
+              if cfg.allowedClients == [ ] then
+                { allowedTCPPorts = [ cfg.port ]; }
+              else
+                {
+                  extraInputRules = ''
+                    ip saddr { ${lib.concatStringsSep ", " cfg.allowedClients} } tcp dport ${toString cfg.port} accept
+                  '';
+                };
+          };
       })
 
-      # Register backup engine
       {
         my.backup.items.revue = {
           tier = "secure";
-          sqlite = lib.optional (cfg.databaseUrl == null) "${cfg.hostDataDir}/data/revue.db";
-          paths = [ "${cfg.hostDataDir}/data" ];
-          exclude = lib.optional (cfg.databaseUrl == null) "${cfg.hostDataDir}/data/revue.db*";
+          sqlite = lib.optional (sqliteFile != null) "${cfg.hostDataDir}/.local/share/revue/${sqliteFile}";
+          paths = [ "${cfg.hostDataDir}/.local/share/revue" ];
+          exclude = lib.optional (sqliteFile != null) "${cfg.hostDataDir}/.local/share/revue/${sqliteFile}*";
         };
       }
     ]
