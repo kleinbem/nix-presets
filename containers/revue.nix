@@ -287,6 +287,7 @@ in
                   InaccessiblePaths = [
                     "-${home}/.gemini"
                     "-${home}/.claude"
+                    "-${home}/.semgrep"
                     "-${home}/.cache"
                     "-${home}/.local"
                   ];
@@ -300,7 +301,7 @@ in
                   rc=0
                   # Hidden, so the owner/name glob below never sees it.
                   staging=${reposDir}/.staging
-                  rm -rf "$staging"
+                  rm -rf "$staging" "$staging.old"
                   ${lib.concatMapStrings (repo: ''
                     dir=${lib.escapeShellArg "${reposDir}/${repo}"}
                     url=${lib.escapeShellArg "https://github.com/${repo}.git"}
@@ -312,8 +313,10 @@ in
                       rm -rf "$staging"
                       mkdir -p "$(dirname "$dir")"
                       if git clone --depth 1 "$url" "$staging"; then
-                        rm -rf "$dir"
+                        # Swap first, delete after: never a moment without a checkout.
+                        if [ -e "$dir" ]; then mv "$dir" "$staging.old"; fi
                         mv "$staging" "$dir"
+                        rm -rf "$staging.old" || rc=1
                       else
                         rm -rf "$staging"
                         rc=1
