@@ -149,20 +149,17 @@ in
         # tracking: kleinbem-dev/revue#120
         assertions = [
           {
-            # Absolute, plain paths outside revue's own mounts: they also go
-            # into revue-mirror's InaccessiblePaths.
-            assertion = lib.all (
-              path:
-              builtins.match "/[A-Za-z0-9_./-]+" path != null
-              && !(lib.hasInfix "/.." path)
-              && !(lib.elem path [
-                home
-                skillsPath
-                secretsPath
-              ])
-              && !(lib.hasPrefix "${home}/" path)
-            ) (lib.attrNames cfg.secretFiles);
-            message = "my.containers.revue.secretFiles: container paths must be absolute plain paths outside ${home}, ${skillsPath} and ${secretsPath}.";
+            # One plain file each under /run/secrets: nothing can shadow revue's
+            # own mounts or widen revue-mirror's InaccessiblePaths. Host files
+            # stay out of the world-readable store.
+            assertion =
+              lib.all (
+                path: builtins.match "/run/secrets/[A-Za-z0-9_][A-Za-z0-9_.-]*" path != null && path != secretsPath
+              ) (lib.attrNames cfg.secretFiles)
+              && lib.all (
+                hostPath: lib.hasPrefix "/" hostPath && !(lib.hasPrefix "${builtins.storeDir}/" hostPath)
+              ) (lib.attrValues cfg.secretFiles);
+            message = "my.containers.revue.secretFiles: container paths are /run/secrets/<name> (not ${secretsPath}), host paths absolute and outside ${builtins.storeDir}.";
           }
           {
             assertion = !cfg.databaseFromSecrets || hasSecrets;
