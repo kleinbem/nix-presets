@@ -196,9 +196,24 @@
                 module = self.nixosModules.hindsight;
               };
 
+              cloudflared = import ./checks/cloudflared.nix {
+                inherit pkgs;
+                module = self.nixosModules.cloudflared;
+              };
+
               node-red = import ./checks/node-red.nix {
                 inherit pkgs;
                 module = self.nixosModules.node-red;
+              };
+
+              photo-frame = import ./checks/photo-frame.nix {
+                inherit pkgs;
+                module = self.nixosModules.photo-frame-container;
+              };
+
+              revue = import ./checks/revue.nix {
+                inherit pkgs;
+                module = self.nixosModules.revue;
               };
 
               dashboard-foyer = import ./checks/dashboard-foyer.nix {
@@ -262,8 +277,8 @@
         overlays.open-webui = import ./overlays/open-webui.nix;
 
         lib = {
-          # nix-gantry's mkContainer, defaulting cfg.hostBridge and
-          # cfg.gpuRenderNode from the fleet's my.* options. Containers don't get
+          # nix-gantry's mkContainer, defaulting cfg.hostBridge, cfg.gpuRenderNode
+          # and cfg.standaloneRunner from the fleet's my.* options. Containers don't get
           # host overlays, so this also adds the held packages
           # (nix-detour-fleet) ahead of the container's own overlays.
           mkContainer =
@@ -277,6 +292,7 @@
                 cfg = args.cfg // {
                   hostBridge = args.cfg.hostBridge or args.config.my.network.bridge;
                   gpuRenderNode = args.cfg.gpuRenderNode or args.config.my.hardware.gpuRenderNode;
+                  standaloneRunner = args.cfg.standaloneRunner or args.config.my.containers.standaloneRunner or false;
                 };
                 innerConfig = innerArgs: {
                   imports = [
@@ -310,6 +326,7 @@
               llama-cpp = import ./containers/llama-cpp.nix { inherit self; };
               n8n = import ./containers/n8n.nix { inherit self; };
               caddy = import ./containers/caddy { inherit self inputs; };
+              cloudflared = import ./containers/cloudflared.nix { inherit self; };
               attic = import ./containers/attic.nix { inherit self; };
               code-server = import ./containers/code-server.nix { inherit self; };
               open-webui = import ./containers/open-webui.nix { inherit self; };
@@ -345,7 +362,10 @@
 
               home-assistant = import ./containers/home-assistant.nix { inherit self; };
               music-assistant = import ./containers/music-assistant.nix { inherit self; };
+              wyoming = import ./containers/wyoming.nix { inherit self; };
               node-red = import ./containers/node-red.nix { inherit self; };
+              # photo-frame is the host service module above.
+              photo-frame-container = import ./containers/photo-frame.nix { inherit self; };
               syncthing = import ./containers/syncthing.nix { inherit self; };
               backup = import ./containers/backup.nix { inherit self; };
               # Host-level backup engine + `my.backup` interface (supersedes the
