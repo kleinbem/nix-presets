@@ -35,7 +35,7 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           persist-credentials: false
 
-      - uses: kleinbem/actions/nix-setup@d5aec5d8fbed30867e0b2c1d781992844240ee1e # v1.10.0
+      - uses: kleinbem/actions/nix-setup@f5247b1f4cfc750c0379c92b2c60abf1ef8902af # v1.11.0
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           nix-path: nixpkgs=channel:nixos-unstable
