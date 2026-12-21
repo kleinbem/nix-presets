@@ -37,6 +37,16 @@ in
         verifyMailCert, this must match a name in the server's certificate.
       '';
     };
+    mailDomain = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "example.com";
+      description = ''
+        Domain for the default identity of a new user (`<login>@<domain>`).
+        null lets Roundcube use the IMAP host, which gives an address like
+        `login@10.0.0.5` when mailHost is an IP.
+      '';
+    };
     verifyMailCert = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -90,6 +100,7 @@ in
                   $config['smtp_host'] = 'tls://${cfg.mailHost}:587';
                   $config['smtp_user'] = '%u';
                   $config['smtp_pass'] = '%p';
+                  ${lib.optionalString (cfg.mailDomain != null) "$config['mail_domain'] = '${cfg.mailDomain}';"}
                   # TLS ends at the reverse proxy; keep generated URLs and cookies on https.
                   $config['use_https'] = true;
                   ${skipVerify}
