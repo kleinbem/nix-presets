@@ -200,7 +200,7 @@ in
             # Only the CA: the certs dir holds every container's private key, and
             # the edge proxy uses none of them.
             "/etc/pki/internal/ca.crt" = {
-              hostPath = "/nix/persist/pki/internal/ca.crt";
+              hostPath = "${cfg.tls.pkiDir}/ca.crt";
               isReadOnly = true;
             };
           }

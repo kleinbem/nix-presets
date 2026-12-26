@@ -59,7 +59,8 @@ in
       default = null;
       description = "Host path to environment file containing ADMIN_USERNAME and ADMIN_PASSWORD.";
     };
-    oidc = oidcOpts.oidc // {
+    # Miniflux does not support replacing its built-in OIDC scopes.
+    oidc = (builtins.removeAttrs oidcOpts.oidc [ "scopes" ]) // {
       clientSecretFile = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;

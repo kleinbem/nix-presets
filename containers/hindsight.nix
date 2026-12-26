@@ -12,6 +12,7 @@ let
 
   secretsPath = "/run/secrets/hindsight.env";
   embedPort = 8081;
+  inboundTls = cfg.tls.enable && cfg.tls.serverPort > 0;
 
   # Qwen3-Embedding-0.6B (Apache-2.0, multilingual, 1024 dims), pinned by revision.
   defaultEmbeddingModel = pkgs.fetchurl {
@@ -203,7 +204,7 @@ in
                 ];
                 environment = {
                   HOME = "/var/lib/hindsight";
-                  HINDSIGHT_API_HOST = "0.0.0.0";
+                  HINDSIGHT_API_HOST = if inboundTls then "127.0.0.1" else "0.0.0.0";
                   HINDSIGHT_API_PORT = toString cfg.port;
                   HINDSIGHT_API_DATABASE_URL = "postgresql://hindsight@/hindsight?host=/run/postgresql";
                   HINDSIGHT_API_LLM_PROVIDER = cfg.llm.provider;
@@ -242,7 +243,7 @@ in
               };
             };
 
-            networking.firewall.allowedTCPPorts = [ cfg.port ];
+            networking.firewall.allowedTCPPorts = lib.optional (!inboundTls) cfg.port;
           };
 
         bindMounts = {
@@ -265,6 +266,10 @@ in
           {
             assertion = !cfg.llm.keyless || cfg.llm.baseUrl != null;
             message = "my.containers.hindsight.llm.keyless needs llm.baseUrl pointing at the keyless server.";
+          }
+          {
+            assertion = cfg.port != embedPort;
+            message = "my.containers.hindsight.port cannot be ${toString embedPort} (reserved for the in-container embedding server).";
           }
         ];
         my.backup.items = {

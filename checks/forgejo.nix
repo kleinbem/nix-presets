@@ -153,7 +153,8 @@ pkgs.testers.runNixOSTest {
         )
 
     with subtest("no open sign-up"):
-        machine.fail("curl -sf http://10.85.99.10:3000/user/sign_up | grep -q 'name=\"user_name\"'")
+        signup = machine.succeed("curl -sf http://10.85.99.10:3000/user/sign_up")
+        assert 'name="user_name"' not in signup, "sign-up form should not be present"
 
     with subtest("mirrors: own repos only, created once"):
         inside("systemctl start forgejo-github-mirrors.service")
@@ -166,9 +167,13 @@ pkgs.testers.runNixOSTest {
         )
         machine.succeed(f"{api}/repos/kleinbem/demo | grep -q '\"private\":true'")
         machine.succeed(f"{api}/repos/kleinbem/demo | grep -q '\"has_actions\":false'")
-        machine.fail("curl -sf http://10.85.99.10:3000/api/v1/repos/kleinbem/demo")
-        machine.fail(f"{api}/repos/kleinbem/forked")
-        machine.fail(f"{api}/repos/kleinbem/old")
+        for url, auth in [
+            ("http://10.85.99.10:3000/api/v1/repos/kleinbem/demo", ""),
+            ("http://10.85.99.10:3000/api/v1/repos/kleinbem/forked", "-u martin:test-admin-password-1"),
+            ("http://10.85.99.10:3000/api/v1/repos/kleinbem/old", "-u martin:test-admin-password-1"),
+        ]:
+            code = machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' {auth} {url}").strip()
+            assert code == "404", f"expected 404 for {url}, got {code}"
         inside("systemctl start forgejo-github-mirrors.service")
         print(machine.succeed("nixos-container run forgejo -- journalctl --no-pager -u forgejo-github-mirrors.service"))
         count = machine.succeed(f"{api}/orgs/kleinbem/repos | jq length").strip()

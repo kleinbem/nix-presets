@@ -93,7 +93,7 @@ in
               OPENID_PROVIDER_URL = cfg.oidc.issuerUrl;
               OAUTH_CLIENT_ID = cfg.oidc.clientId;
               OAUTH_PROVIDER_NAME = "Authentik";
-              OAUTH_SCOPES = "openid email profile";
+              OAUTH_SCOPES = lib.concatStringsSep " " cfg.oidc.scopes;
             };
           };
           systemd.services.open-webui.serviceConfig = {

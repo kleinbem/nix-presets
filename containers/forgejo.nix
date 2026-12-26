@@ -317,14 +317,14 @@ in
                       curl -sS --connect-timeout 15 --max-time 60 -K - -H 'Content-Type: application/json' "$@"
                   }
                   status() { fj -o /dev/null -w '%{http_code}' "$@" || true; }
-                  # 200 means it exists, 404 that it doesn't; anything else is an error.
+                  # 200 means it exists, 404 that it doesn't; anything else is an error (rc=2).
                   exists() {
                     local code
                     code=$(status "$1")
                     case $code in
                       200) return 0 ;;
                       404) return 1 ;;
-                      *) echo "$1: HTTP $code" >&2; exit 1 ;;
+                      *) echo "$1: HTTP $code" >&2; return 2 ;;
                     esac
                   }
                   for _ in $(seq 60); do
@@ -333,12 +333,18 @@ in
                   done
                   failed=0
                   err=$(mktemp)
-                  trap 'rm -f "$err"' EXIT
+                  repo_body=$(mktemp)
+                  trap 'rm -f "$err" "$repo_body"' EXIT
                   forks=${lib.boolToString mirrorCfg.includeForks}
                   for owner in ${lib.escapeShellArgs mirrorCfg.owners}; do
                     # A failing owner is reported at the end, not fatal for the others.
                     # Users and orgs share one namespace: an existing user owns the mirrors.
-                    if ! exists "$api/users/$owner"; then
+                    rc=0
+                    exists "$api/users/$owner" || rc=$?
+                    if [ "$rc" -eq 2 ]; then
+                      failed=1
+                      continue
+                    elif [ "$rc" -eq 1 ]; then
                       if ! fj --fail-with-body -X POST "$api/orgs" \
                         -d "$(jq -n --arg o "$owner" '{username: $o, visibility: "private"}')" >"$err" 2>&1; then
                         echo "failed to create org $owner: $(cat "$err")" >&2
@@ -365,19 +371,34 @@ in
                       fi
                       while IFS= read -r name; do
                         [ -n "$name" ] || continue
-                        if ! exists "$api/repos/$owner/$name"; then
-                          # The migrate call clones synchronously, so it gets a longer cap.
-                          if ! fj --fail-with-body --max-time 1800 -X POST "$api/repos/migrate" -d "$(jq -n \
-                            --arg url "${mirrorCfg.cloneBase}/$owner/$name.git" \
-                            --arg owner "$owner" --arg name "$name" --arg every ${lib.escapeShellArg mirrorCfg.interval} \
-                            '{clone_addr: $url, repo_owner: $owner, repo_name: $name, mirror: true,
-                              mirror_interval: $every, lfs: true, private: true, service: "git"}')" >"$err" 2>&1; then
-                            echo "failed to mirror $owner/$name: $(cat "$err")" >&2
+                        url="${mirrorCfg.cloneBase}/$owner/$name.git"
+                        code=$(fj -o "$repo_body" -w '%{http_code}' "$api/repos/$owner/$name" || true)
+                        case $code in
+                          200)
+                            if ! jq -e --arg url "$url" '(.mirror == true) and (.original_url == $url)' "$repo_body" >/dev/null; then
+                              echo "skipping $owner/$name: existing repo is not a pull mirror of $url" >&2
+                              continue
+                            fi
+                            ;;
+                          404)
+                            # The migrate call clones synchronously, so it gets a longer cap.
+                            if ! fj --fail-with-body --max-time 1800 -X POST "$api/repos/migrate" -d "$(jq -n \
+                              --arg url "$url" \
+                              --arg owner "$owner" --arg name "$name" --arg every ${lib.escapeShellArg mirrorCfg.interval} \
+                              '{clone_addr: $url, repo_owner: $owner, repo_name: $name, mirror: true,
+                                mirror_interval: $every, lfs: true, private: true, service: "git"}')" >"$err" 2>&1; then
+                              echo "failed to mirror $owner/$name: $(cat "$err")" >&2
+                              failed=1
+                              continue
+                            fi
+                            echo "mirroring $owner/$name"
+                            ;;
+                          *)
+                            echo "$api/repos/$owner/$name: HTTP $code" >&2
                             failed=1
                             continue
-                          fi
-                          echo "mirroring $owner/$name"
-                        fi
+                            ;;
+                        esac
                         # Every run, so a failed earlier attempt gets repaired: backups only,
                         # a runner must never execute a mirror's workflows.
                         if ! fj --fail-with-body -X PATCH "$api/repos/$owner/$name" \

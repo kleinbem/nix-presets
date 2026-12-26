@@ -174,6 +174,9 @@ pkgs.testers.runNixOSTest {
     )
     machine.wait_for_unit("multi-user.target")
     machine.wait_for_unit("postgresql.service")
+    # Pin clock to midday UTC so midnight cannot split snapshots across days
+    # and break restic's --keep-daily retention assertions.
+    machine.succeed("date -s '2026-06-15 12:00:00 UTC'")
     machine.succeed("setup-fixtures")
     machine.wait_for_open_port(8321)
     machine.wait_for_file("/run/locker-ready")

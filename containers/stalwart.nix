@@ -191,8 +191,9 @@ in
                 };
               };
 
-              session.auth.mechanisms = "[plain]";
-
+              # Keep Stalwart's default session.auth.mechanisms (PLAIN/LOGIN
+              # only after STARTTLS / is_tls) so credentials never travel in
+              # plaintext on port 587.
               authentication.fallback-admin = lib.mkIf hasAdmin {
                 user = "admin";
                 secret = "%{file:/run/credentials/stalwart.service/admin_secret}%";

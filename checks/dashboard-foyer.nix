@@ -91,9 +91,10 @@ pkgs.testers.runNixOSTest {
 
     with subtest("Gatus statuses are proxied on the same origin"):
         machine.wait_for_unit("fake-gatus.service")
-        machine.succeed(
+        machine.wait_until_succeeds(
             "curl -sf http://10.85.99.10:8082/api/v1/endpoints/statuses"
-            " | ${pkgs.jq}/bin/jq -e '.[0].key == \"public_status\"'"
+            " | ${pkgs.jq}/bin/jq -e '.[0].key == \"public_status\"'",
+            timeout=30,
         )
 
     with subtest("the host's feed directory is served, also after a file is replaced"):

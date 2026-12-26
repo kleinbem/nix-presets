@@ -80,7 +80,12 @@ in
     secretsFile = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "Host path of the environment file (REVUE_WEBHOOK_SECRET, REVUE_API_KEY, CLAUDE_CODE_OAUTH_TOKEN, ...; DATABASE_URL with databaseFromSecrets).";
+      description = ''
+        Host path of the environment file (REVUE_WEBHOOK_SECRET, REVUE_API_KEY,
+        CLAUDE_CODE_OAUTH_TOKEN, ...). Set `databaseFromSecrets = true` whenever
+        this file defines `DATABASE_URL`, otherwise the backup job still targets
+        SQLite because the module cannot inspect the secret file.
+      '';
     };
     secretFiles = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
@@ -92,7 +97,9 @@ in
         Files the environment file points at (e.g. GITHUB_APP_PRIVATE_KEY_FILE),
         as container path = host path, mounted read-only. The daemon reads
         them as uid 8383, so they must be readable by it on the host, and so
-        can its provider CLIs (tracking: kleinbem-dev/revue#121).
+        can its provider CLIs (tracking: kleinbem-dev/revue#121). Rotating a
+        sops secret replaces the host symlink/inode; restart `container@revue`
+        on the host so the bind mount picks up the new file.
       '';
     };
     settings = lib.mkOption {
@@ -129,9 +136,14 @@ in
       type = lib.types.nullOr lib.types.str;
       default = null;
       example = "sqlite:///var/lib/revue/.local/share/revue/reviews.db?mode=rwc";
-      description = "A SQLite URL under revue's data directory; null keeps the default one there. It ends up in the Nix store: for PostgreSQL use databaseFromSecrets.";
+      description = "A SQLite URL under revue's data directory; null keeps the default one there. It ends up in the Nix store: for PostgreSQL use databaseFromSecrets (and see egress options below for LAN/host databases).";
     };
-    databaseFromSecrets = lib.mkEnableOption "taking DATABASE_URL (e.g. PostgreSQL with credentials) from secretsFile instead of a SQLite file in revue's home";
+    databaseFromSecrets = lib.mkEnableOption ''
+      taking DATABASE_URL (e.g. PostgreSQL with credentials) from secretsFile
+      instead of a SQLite file in revue's home. With egress.restrictLan on
+      (default) and egress.allowGateway off, add a LAN database's address to
+      egress.lanAllowlist (or enable egress.allowGateway for a host-side DB)
+    '';
   }
   # It reaches only the forges and model APIs on the internet.
   // lib.recursiveUpdate (self.inputs.nix-gantry.lib.egressOptions { inherit lib; }) {
@@ -350,7 +362,7 @@ in
                   rc=0
                   # Hidden, so the owner/name glob below never sees it.
                   staging=${reposDir}/.staging
-                  rm -rf "$staging" "$staging.old"
+                  rm -rf "$staging"
                   ${lib.concatMapStrings (repo: ''
                     dir=${lib.escapeShellArg "${reposDir}/${repo}"}
                     url=${lib.escapeShellArg "https://github.com/${repo}.git"}
@@ -358,14 +370,18 @@ in
                       && git -C "$dir" reset --hard FETCH_HEAD \
                       && git -C "$dir" clean -fdx; } >/dev/null 2>&1; then
                       # Missing, or broken (a clone cut off midway): clone afresh
-                      # into the hidden staging dir and swap it in when complete.
+                      # into the hidden staging dir and swap it in atomically.
                       rm -rf "$staging"
                       mkdir -p "$(dirname "$dir")"
                       if git clone --depth 1 "$url" "$staging"; then
-                        # Swap first, delete after: never a moment without a checkout.
-                        if [ -e "$dir" ]; then mv "$dir" "$staging.old"; fi
-                        mv "$staging" "$dir"
-                        rm -rf "$staging.old" || rc=1
+                        if [ -e "$dir" ]; then
+                          # Atomic swap (renameat2 RENAME_EXCHANGE): never a window
+                          # without a checkout, and an interruption cannot lose $dir.
+                          mv --exchange "$staging" "$dir"
+                          rm -rf "$staging" || rc=1
+                        else
+                          mv "$staging" "$dir"
+                        fi
                       else
                         rm -rf "$staging"
                         rc=1

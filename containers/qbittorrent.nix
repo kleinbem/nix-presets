@@ -65,11 +65,23 @@ in
           # The bind-mount source is created root-owned on the host (below);
           # hand it to the service user from inside, where the name resolves.
           systemd.tmpfiles.rules = [ "d /data/downloads 0755 qbittorrent qbittorrent - -" ];
-          systemd.services.qbittorrent.serviceConfig = {
-            ReadWritePaths = [
-              "/var/lib/qBittorrent"
-              "/data/downloads"
-            ];
+          systemd.services.qbittorrent = {
+            # Seed DefaultSavePath on fresh profiles without using serverConfig,
+            # which would overwrite WebUI changes on every restart.
+            preStart = ''
+              conf="/var/lib/qBittorrent/qBittorrent/config/qBittorrent.conf"
+              if [ ! -e "$conf" ]; then
+                mkdir -p "$(dirname "$conf")"
+                umask 077
+                printf '[BitTorrent]\nSession\\DefaultSavePath=/data/downloads\n' > "$conf"
+              fi
+            '';
+            serviceConfig = {
+              ReadWritePaths = [
+                "/var/lib/qBittorrent"
+                "/data/downloads"
+              ];
+            };
           };
 
           networking.firewall.allowedTCPPorts = [

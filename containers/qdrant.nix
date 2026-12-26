@@ -44,6 +44,9 @@ in
           storage.storage_path = "/var/lib/qdrant";
         };
       };
+      # no-link: systemd's nested user-namespace, DynamicUser and tight syscall
+      # sandboxing conflict with this nspawn container runtime and the host
+      # bind-mounted data directory ownership (same constraint as buzz.nix).
       systemd.services.qdrant.serviceConfig = {
         User = lib.mkForce "root";
         Group = lib.mkForce "root";
