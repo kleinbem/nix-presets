@@ -153,7 +153,9 @@ pkgs.testers.runNixOSTest {
         )
 
     with subtest("no open sign-up"):
-        signup = machine.succeed("curl -sf http://10.85.99.10:3000/user/sign_up")
+        signup_out = machine.succeed("curl -sS -w '\\n%{http_code}' http://10.85.99.10:3000/user/sign_up")
+        signup, code = signup_out.rsplit("\n", 1)
+        assert code == "200", f"expected 200 for /user/sign_up, got {code}"
         assert 'name="user_name"' not in signup, "sign-up form should not be present"
 
     with subtest("mirrors: own repos only, created once"):
