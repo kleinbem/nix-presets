@@ -8,12 +8,22 @@
 let
   utils = import ../../nixpak/utils.nix { inherit pkgs nixpak; };
   sandboxedXdgUtils = pkgs.callPackage ../../nixpak/xdg-utils.nix { };
+
+  # pkgs.lmstudio does not forward commandLineArgs; wrap the binary so
+  # Chromium safeStorage avoids exposing the whole login keyring.
+  lmstudio = pkgs.symlinkJoin {
+    inherit (pkgs.lmstudio) pname version meta;
+    name = "lmstudio-${pkgs.lmstudio.version}";
+    paths = [ pkgs.lmstudio ];
+    nativeBuildInputs = [ pkgs.makeWrapper ];
+    postBuild = ''
+      wrapProgram $out/bin/lm-studio \
+        --add-flags "--password-store=basic"
+    '';
+  };
 in
 utils.mkSandboxed {
-  # --password-store=basic: avoid exposing the whole login keyring.
-  package = pkgs.lmstudio.override {
-    commandLineArgs = "--password-store=basic";
-  };
+  package = lmstudio;
   name = "lmstudio";
   extraBinNames = [ "lm-studio" ];
   configDir = "LM Studio";

@@ -17,49 +17,82 @@ let
         --add-flags "--password-store=basic"
     '';
   };
-in
-utils.mkSandboxed {
-  package = githubDesktop;
-  name = "github-desktop";
-  configDir = "GitHub Desktop";
-  displayName = "GitHub Desktop";
-  extraPackages = [
-    sandboxedXdgUtils
-    pkgs.git
-    pkgs.openssh
-  ];
-  presets = [
-    "wayland"
-    "gpu"
-    "network"
-  ];
-  extraPerms =
-    { sloth, ... }:
-    {
-      dbus.policies = {
-        "org.freedesktop.Notifications" = "talk";
-        # File chooser (add local repo) and OpenURI (OAuth login, links)
-        "org.freedesktop.portal.*" = "talk";
-      };
-      bubblewrap = {
-        bind = {
-          rw = [
-            # Code repositories
-            (sloth.concat' sloth.homeDir "/Develop")
-            # SSH agent socket only (not all of $XDG_RUNTIME_DIR)
-            (sloth.env "SSH_AUTH_SOCK")
-          ];
-          ro = [
-            # Git & SSH config (read-only so the sandbox can't rewrite keys/hooks)
-            (sloth.concat' sloth.homeDir "/.gitconfig")
-            (sloth.concat' sloth.homeDir "/.config/git")
-            (sloth.concat' sloth.homeDir "/.ssh")
-          ];
+  mkVariant =
+    withSshAgent:
+    utils.mkSandboxed {
+      package = githubDesktop;
+      name = "github-desktop";
+      configDir = "GitHub Desktop";
+      displayName = "GitHub Desktop";
+      extraPackages = [
+        sandboxedXdgUtils
+        pkgs.git
+        pkgs.openssh
+      ];
+      presets = [
+        "wayland"
+        "gpu"
+        "network"
+      ];
+      extraPerms =
+        { sloth, ... }:
+        {
+          dbus.policies = {
+            "org.freedesktop.Notifications" = "talk";
+            # File chooser (add local repo) and OpenURI (OAuth login, links)
+            "org.freedesktop.portal.*" = "talk";
+          };
+          bubblewrap = {
+            bind = {
+              rw = [
+                # Code repositories
+                (sloth.concat' sloth.homeDir "/Develop")
+              ]
+              # SSH agent socket only (not all of $XDG_RUNTIME_DIR), omitted when unset
+              ++ pkgs.lib.optional withSshAgent (sloth.env "SSH_AUTH_SOCK");
+              ro = [
+                # Git & SSH config (read-only so the sandbox can't rewrite keys/hooks)
+                (sloth.concat' sloth.homeDir "/.gitconfig")
+                (sloth.concat' sloth.homeDir "/.config/git")
+                (sloth.concat' sloth.homeDir "/.ssh")
+              ];
+            };
+            env = {
+              BROWSER = "xdg-open";
+            }
+            // pkgs.lib.optionalAttrs withSshAgent {
+              SSH_AUTH_SOCK = sloth.env "SSH_AUTH_SOCK";
+            };
+          };
         };
-        env = {
-          SSH_AUTH_SOCK = sloth.env "SSH_AUTH_SOCK";
-          BROWSER = "xdg-open";
-        };
-      };
     };
-}
+
+  sandboxWithSsh = mkVariant true;
+  sandboxWithoutSsh = mkVariant false;
+  dispatcher = pkgs.writeShellScript "github-desktop-dispatch" ''
+    if [ -n "''${SSH_AUTH_SOCK:-}" ] && [ -S "$SSH_AUTH_SOCK" ]; then
+      exec ${sandboxWithSsh}/bin/github-desktop "$@"
+    else
+      exec ${sandboxWithoutSsh}/bin/github-desktop "$@"
+    fi
+  '';
+in
+pkgs.runCommand "github-desktop-sandboxed" { } ''
+  mkdir -p $out/bin
+  ln -s ${dispatcher} $out/bin/github-desktop
+  if [ -d ${sandboxWithoutSsh}/share ]; then
+    mkdir -p $out/share
+    if [ -e ${sandboxWithoutSsh}/share/icons ]; then
+      ln -s ${sandboxWithoutSsh}/share/icons $out/share/icons
+    fi
+    if [ -d ${sandboxWithoutSsh}/share/applications ]; then
+      mkdir -p $out/share/applications
+      for f in ${sandboxWithoutSsh}/share/applications/*.desktop; do
+        target="$out/share/applications/$(basename "$f")"
+        cp -L "$f" "$target"
+        chmod u+w "$target"
+        sed -i "s|^Exec=.*|Exec=$out/bin/github-desktop %u|" "$target"
+      done
+    fi
+  fi
+''

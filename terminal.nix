@@ -1,6 +1,7 @@
 {
   pkgs,
   config,
+  lib,
   ...
 }:
 
@@ -189,9 +190,15 @@
             [[ -f "$root/devenv.lock" ]] && watch_file "$root/devenv.lock"
             
             # Load the environment by switching to root (version-agnostic)
-            pushd "$root" > /dev/null
-            eval "$(devenv print-dev-env)"
-            popd > /dev/null
+            local env_out rc=0
+            pushd "$root" > /dev/null || return 1
+            if env_out=$(devenv print-dev-env); then
+              eval "$env_out" || rc=$?
+            else
+              rc=$?
+            fi
+            popd > /dev/null || true
+            return "$rc"
           else
             # Fallback to standard flake loading
             use flake "$root"
@@ -253,6 +260,10 @@
     # live under nix-config/users/<name>/files/ — each user's home.nix
     # declares its own home.file entries pointing there.
 
+    # Allow Home Manager to replace ~/.ssh/config after fix-ssh-permissions
+    # materializes it into a mode-600 regular file.
+    file.".ssh/config".force = lib.mkDefault true;
+
     sessionVariables = {
       TERMINAL = "ptyxis";
     };
@@ -281,11 +292,14 @@
       Type = "oneshot";
       ExecStart = toString (
         pkgs.writeShellScript "setup-rclone-config" ''
+          set -euo pipefail
           config_dir="$HOME/.config/rclone"
           ${pkgs.coreutils}/bin/mkdir -p "$config_dir"
-          ${pkgs.coreutils}/bin/rm -f "$config_dir/rclone.conf"
-          ${pkgs.coreutils}/bin/cp -f /run/secrets/rclone_config "$config_dir/rclone.conf"
-          ${pkgs.coreutils}/bin/chmod 600 "$config_dir/rclone.conf"
+          tmp=$(${pkgs.coreutils}/bin/mktemp "$config_dir/rclone.conf.XXXXXX")
+          trap '${pkgs.coreutils}/bin/rm -f "$tmp"' EXIT
+          ${pkgs.coreutils}/bin/cp -f /run/secrets/rclone_config "$tmp"
+          ${pkgs.coreutils}/bin/chmod 600 "$tmp"
+          ${pkgs.coreutils}/bin/mv -f "$tmp" "$config_dir/rclone.conf"
         ''
       );
     };

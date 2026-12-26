@@ -22,17 +22,21 @@ fmt:
 [group("Discovery")]
 list-presets:
     @echo "📋 Available nixosModules:"
-    @nix eval .#nixosModules --apply 'builtins.attrNames' --json 2>/dev/null \
-        | jq -r '.[]' 2>/dev/null \
-        || nix flake show . 2>/dev/null | sed -n '/nixosModules/,/^[a-z]/p'
+    @if out=$(nix eval .#nixosModules --apply 'builtins.attrNames' --json 2>/dev/null) && printf '%s\n' "$out" | jq -r '.[]' 2>/dev/null; then \
+        true; \
+    else \
+        nix flake show . 2>/dev/null | sed -n '/nixosModules/,/^[a-z]/p'; \
+    fi
 
 # List home-manager modules.
 [group("Discovery")]
 list-hm-modules:
     @echo "🏠 Available homeManagerModules:"
-    @nix eval .#homeManagerModules --apply 'builtins.attrNames' --json 2>/dev/null \
-        | jq -r '.[]' 2>/dev/null \
-        || nix flake show .
+    @if out=$(nix eval .#homeManagerModules --apply 'builtins.attrNames' --json 2>/dev/null) && printf '%s\n' "$out" | jq -r '.[]' 2>/dev/null; then \
+        true; \
+    else \
+        nix flake show .; \
+    fi
 
 # --- Build helpers ---
 

@@ -27,7 +27,7 @@ in
     };
     standaloneRunner = lib.mkOption {
       type = lib.types.bool;
-      default = false;
+      default = config.my.containers.standaloneRunner or false;
       description = "If true, the host does not evaluate the container's closure and expects it at /var/lib/machines/<name>/current";
     };
     noteDirs = lib.mkOption {
