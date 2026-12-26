@@ -222,7 +222,7 @@ in
                 // lib.optionalAttrs cfg.llm.keyless {
                   # Hindsight won't start the openai provider without a key, even for a keyless
                   # server. A real key in secretsFile wins: EnvironmentFile= overrides this.
-                  # tracking: kleinbem/nix-presets#326
+                  # upstream: hindsightai/hindsight#1886 (closed wontfix; maintainer recommends a dummy key)
                   HINDSIGHT_API_LLM_API_KEY = "unused";
                 }
                 // lib.optionalAttrs cfg.requireApiKey {
