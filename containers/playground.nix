@@ -9,6 +9,19 @@ let
   cfg = config.my.containers.playground;
   inherit (self.lib) mkContainer;
   tlsOpts = import ../lib/tls-options.nix { inherit lib; };
+
+  ipParts = lib.splitString "/" cfg.ip;
+  octets = map lib.toInt (lib.splitString "." (lib.head ipParts));
+  prefixLen = if lib.length ipParts > 1 then lib.toInt (lib.elemAt ipParts 1) else 24;
+  maskOctet =
+    idx:
+    let
+      bits = lib.max 0 (lib.min 8 (prefixLen - idx * 8));
+    in
+    256 - (lib.foldl' (a: _: a * 2) 1 (lib.genList (_: 0) (8 - bits)));
+  bridgeSubnet = "${
+    lib.concatStringsSep "." (lib.imap0 (i: o: toString (lib.bitAnd o (maskOctet i))) octets)
+  }/${toString prefixLen}";
 in
 {
   options.my.containers.playground = {
@@ -89,16 +102,18 @@ in
         ruleset = ''
           table inet playground-isolation {
             chain output {
-              type filter hook output priority 0; policy accept;
+              type filter hook output priority 0; policy drop;
               # Allow loopback
               oifname "lo" accept
+              # Allow established connections
+              ct state established,related accept
               # Allow DNS (needed for nix builds)
               tcp dport 53 accept
               udp dport 53 accept
-              # Allow established connections
-              ct state established,related accept
               # Block access to the container bridge subnet (other services)
-              ip daddr 10.85.46.0/24 drop
+              ip daddr ${bridgeSubnet} drop
+              # Allow HTTPS (for Nix cache, git, etc.)
+              tcp dport 443 accept
             }
           }
         '';

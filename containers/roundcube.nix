@@ -89,6 +89,7 @@ in
               ];
               extraConfig =
                 let
+                  phpStr = s: "'${lib.replaceStrings [ "\\" "'" ] [ "\\\\" "\\'" ] s}'";
                   skipVerify = lib.optionalString (!cfg.verifyMailCert) ''
                     $mail_tls = ['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]];
                     $config['imap_conn_options'] = $mail_tls;
@@ -96,11 +97,11 @@ in
                   '';
                 in
                 ''
-                  $config['imap_host'] = 'tls://${cfg.mailHost}:143';
-                  $config['smtp_host'] = 'tls://${cfg.mailHost}:587';
+                  $config['imap_host'] = ${phpStr "tls://${cfg.mailHost}:143"};
+                  $config['smtp_host'] = ${phpStr "tls://${cfg.mailHost}:587"};
                   $config['smtp_user'] = '%u';
                   $config['smtp_pass'] = '%p';
-                  ${lib.optionalString (cfg.mailDomain != null) "$config['mail_domain'] = '${cfg.mailDomain}';"}
+                  ${lib.optionalString (cfg.mailDomain != null) "$config['mail_domain'] = ${phpStr cfg.mailDomain};"}
                   # TLS ends at the reverse proxy; keep generated URLs and cookies on https.
                   $config['use_https'] = true;
                   ${skipVerify}

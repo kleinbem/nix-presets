@@ -24,6 +24,11 @@ in
         Host path to an env file for Grafana (bind-mounted to
         /run/secrets/grafana.env), holding `GF_SECURITY_SECRET_KEY=<key>`.
         Grafana won't start without it: the preset carries no fallback key.
+        Migration: stage this secret before upgrading a host that previously
+        used `grafanaEnvFile = null`; if changing the key on an existing
+        persistent database, recreate encrypted datasource and alert
+        notification secrets after switching keys (or migrate the database
+        first with a key-rotation tool).
       '';
     };
     nodeTargets = lib.mkOption {
@@ -171,6 +176,9 @@ in
                 };
                 # The key comes only from grafanaEnvFile; the NixOS module
                 # requires a non-null value, so point it at that variable.
+                # Changing the key on an existing DB requires recreating
+                # encrypted datasource/alerting secrets after switching (or
+                # migrating the DB with a key-rotation tool first).
                 security.secret_key = "$__env{GF_SECURITY_SECRET_KEY}";
                 # "system" follows the browser's prefers-color-scheme
                 # (Grafana 10+); no need to hardcode a theme.

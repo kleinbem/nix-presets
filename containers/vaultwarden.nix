@@ -157,10 +157,18 @@ in
                 serviceConfig.Type = "oneshot";
                 script = ''
                   umask 077
+                  write_env() {
+                    local key="$1" file="$2" val
+                    val=$(cat "$file")
+                    val=''${val//\\/\\\\}
+                    val=''${val//\"/\\\"}
+                    val=''${val//$'\n'/\\n}
+                    printf '%s="%s"\n' "$key" "$val"
+                  }
                   {
                     : # keep the group non-empty when no secrets are configured
-                    ${lib.optionalString hasAdminToken "printf 'ADMIN_TOKEN=%s\\n' \"$(cat ${adminTokenPath})\""}
-                    ${lib.optionalString hasSmtp "printf 'SMTP_PASSWORD=%s\\n' \"$(cat ${smtpPasswordPath})\""}
+                    ${lib.optionalString hasAdminToken "write_env ADMIN_TOKEN ${adminTokenPath}"}
+                    ${lib.optionalString hasSmtp "write_env SMTP_PASSWORD ${smtpPasswordPath}"}
                   } > /run/vaultwarden.env
                 '';
               };

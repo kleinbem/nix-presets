@@ -93,7 +93,9 @@ in
               OPENID_PROVIDER_URL = cfg.oidc.issuerUrl;
               OAUTH_CLIENT_ID = cfg.oidc.clientId;
               OAUTH_PROVIDER_NAME = "Authentik";
-              OAUTH_SCOPES = "openid email profile";
+              # Note: if ENABLE_OAUTH_PERSISTENT_CONFIG=true and scopes are
+              # already persisted in Open WebUI's DB, the stored value takes precedence.
+              OAUTH_SCOPES = lib.concatStringsSep " " cfg.oidc.scopes;
             };
           };
           systemd.services.open-webui.serviceConfig = {

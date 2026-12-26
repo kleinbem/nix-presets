@@ -191,7 +191,15 @@ in
                 };
               };
 
-              session.auth.mechanisms = "[plain]";
+              # Confine SMTP AUTH to PLAIN and only after STARTTLS (is_tls),
+              # blocking both plaintext passwords and unencrypted bearer auth.
+              session.auth.mechanisms = [
+                {
+                  "if" = "is_tls";
+                  "then" = "'[plain]'";
+                }
+                { "else" = "'[]'"; }
+              ];
 
               authentication.fallback-admin = lib.mkIf hasAdmin {
                 user = "admin";
