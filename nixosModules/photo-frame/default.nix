@@ -53,7 +53,7 @@ in
       {
         # ProtectHome hides these from the service.
         assertion =
-          !lib.any (p: lib.hasPrefix p cfg.photoDir) [
+          !lib.any (p: cfg.photoDir == p || lib.hasPrefix "${p}/" cfg.photoDir) [
             "/home"
             "/root"
             "/run/user"

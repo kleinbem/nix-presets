@@ -162,10 +162,91 @@ let
       ++ lib.optional (pg.podman != null) pg.podman
     );
 
-  # `<script> <outdir>` → <outdir>/<item>/{<sqlite basename>,postgres-*.sql,command.dump}
+  # `<script> <outdir> [tag]` → <outdir>/<item>/{<sqlite basename>,postgres-*.sql,command.dump}
   # Each item dumps on its own: a failed one (a stopped container, a missing
   # mount) is left out and the script exits 1 after dumping all the others.
   systemctl = "${config.systemd.package}/bin/systemctl";
+
+  dumpOutputs =
+    item:
+    map baseNameOf item.sqlite
+    ++ map (pg: "postgres-${pgLabel pg}.sql") item.postgres
+    ++ lib.optional (item.command != null) "command.dump";
+
+  isPrivateTmpPath =
+    p: p == "/tmp" || lib.hasPrefix "/tmp/" p || p == "/var/tmp" || lib.hasPrefix "/var/tmp/" p;
+
+  globToRegex =
+    pat:
+    let
+      escapeChar =
+        c:
+        if c == "*" then
+          ".*"
+        else if c == "?" then
+          "."
+        else if
+          builtins.elem c [
+            "."
+            "+"
+            "("
+            ")"
+            "["
+            "]"
+            "{"
+            "}"
+            "^"
+            "$"
+            "|"
+            "\\"
+          ]
+        then
+          "\\${c}"
+        else
+          c;
+    in
+    lib.concatStrings (map escapeChar (lib.stringToCharacters pat));
+
+  excludeMatchesPath = pat: p: builtins.match "${globToRegex pat}(/.*)?" p != null;
+
+  tierExcludeConflicts =
+    tierItems:
+    lib.concatLists (
+      lib.mapAttrsToList (
+        nameA: itemA:
+        lib.concatLists (
+          lib.mapAttrsToList (
+            nameB: itemB:
+            if nameA == nameB then
+              [ ]
+            else
+              lib.concatLists (
+                map (
+                  p:
+                  lib.concatMap (
+                    e:
+                    lib.optional (excludeMatchesPath e p) "${nameB} excludes '${e}' which hides ${nameA}'s path '${p}'"
+                  ) itemB.exclude
+                ) itemA.paths
+              )
+          ) tierItems
+        )
+      ) tierItems
+    );
+
+  recoverStoppedUnits =
+    tag:
+    pkgs.writeShellScript "backup-recover-stopped-${tag}" ''
+      set -euo pipefail
+      exec 9>/run/backup-dump.lock
+      ${pkgs.util-linux}/bin/flock 9
+      for f in ${esc stateDir}/stopped-${esc tag}-*; do
+        [ -f "$f" ] || continue
+        mapfile -t units < "$f"
+        [ "''${#units[@]}" -eq 0 ] || ${systemctl} start "''${units[@]}"
+        ${pkgs.coreutils}/bin/rm -f "$f"
+      done
+    '';
 
   mkDumpScript =
     tier: items:
@@ -173,6 +254,7 @@ let
       set -euo pipefail
       umask 077
       out="$1"
+      tag="''${2:-${tier}}"
       rm -rf "$out"
       mkdir -p "$out"
       failed=0
@@ -190,11 +272,20 @@ let
             for u in ${lib.escapeShellArgs item.stopUnits}; do
               ! ${systemctl} is-active -q "$u" || stopped+=("$u")
             done
-            trap '[ "''${#stopped[@]}" -eq 0 ] || ${systemctl} start "''${stopped[@]}"' EXIT
-            [ "''${#stopped[@]}" -eq 0 ] || ${systemctl} stop "''${stopped[@]}"
+            state_file=${esc stateDir}/stopped-"$tag"-${esc name}
+            restart_stopped() {
+              [ "''${#stopped[@]}" -eq 0 ] || ${systemctl} start "''${stopped[@]}"
+              ${pkgs.coreutils}/bin/rm -f "$state_file"
+            }
+            trap restart_stopped EXIT
+            if [ "''${#stopped[@]}" -gt 0 ]; then
+              printf '%s\n' "''${stopped[@]}" > "$state_file"
+              ${systemctl} stop "''${stopped[@]}"
+            fi
           ''}
           mkdir -p "$out"/${esc name}
           ${lib.concatMapStrings (p: ''
+            [ -f ${esc p} ] || { echo "ERROR: SQLite source ${p} is missing" >&2; exit 1; }
             ${pkgs.sqlite}/bin/sqlite3 ${esc p} ".backup '$out/${name}/${baseNameOf p}'"
           '') item.sqlite}
           ${lib.concatMapStrings (pg: ''
@@ -235,9 +326,22 @@ let
     # Jobs share the 03:15 schedule: serialize marker check and ping.
     exec 9>${stateDir}/.heartbeat.lock
     ${pkgs.util-linux}/bin/flock 9
+    boot_id=$(${pkgs.coreutils}/bin/cat /proc/sys/kernel/random/boot_id)
+    mono_cs=$(${pkgs.gawk}/bin/awk '{printf "%d", $1 * 100}' /proc/uptime)
     if [ "''${2:-}" = fail ]; then
+      fail_cs="''${3:-$mono_cs}"
+      if [ -f "${stateDir}/$1.hb-ok" ]; then
+        ok_boot=""
+        ok_cs=0
+        read -r ok_boot ok_cs < "${stateDir}/$1.hb-ok" || true
+        if [ "$ok_boot" = "$boot_id" ] && [ "$fail_cs" -lt "$ok_cs" ]; then
+          echo "heartbeat: ignoring stale failure for $1 (fail=$fail_cs < ok=$ok_cs)" >&2
+          exit 0
+        fi
+      fi
       ${pkgs.coreutils}/bin/touch "${stateDir}/$1.hb-failed"
     else
+      printf '%s %s\n' "$boot_id" "$mono_cs" > "${stateDir}/$1.hb-ok"
       ${pkgs.coreutils}/bin/rm -f "${stateDir}/$1.hb-failed"
       # Only jobs this host still runs: a removed job's marker never clears.
       for j in ${lib.concatStringsSep " " jobs}; do
@@ -267,7 +371,7 @@ let
       # A failed dump or a missing path still uploads the rest, then fails the
       # job (alert, no marker, no prune).
       complete=1
-      ${mkDumpScript "secure" secureItems} "$work/stage/dumps" || complete=0
+      ${mkDumpScript "secure" secureItems} "$work/stage/dumps" secure || complete=0
       tarpaths=()
       for p in ${lib.concatMapStringsSep " " (p: esc (lib.removePrefix "/" p)) paths}; do
         if [ -e "/$p" ] || [ -L "/$p" ]; then
@@ -318,7 +422,8 @@ let
               else
                 ''
                   echo "WARN: secure → ${dname} (best-effort) failed" >&2
-                  ${notifyCmd} default ${esc "${host} backup"} "secure upload to best-effort destination ${dname} failed"
+                  ${notifyCmd} default ${esc "${host} backup"} "secure upload to best-effort destination ${dname} failed" \
+                    || echo "WARN: notification for ${dname} failed" >&2
                 ''
             }
           fi
@@ -479,7 +584,23 @@ in
           assertion = bulkItems == { } || (bulkDests != { } && cfg.bulk.passwordFile != null);
           message = "my.backup: bulk items exist but no bulk destination or no bulk.passwordFile.";
         }
-      ];
+        {
+          assertion = tierExcludeConflicts secureItems == [ ];
+          message = "my.backup (secure): cross-item exclude conflicts: ${lib.concatStringsSep "; " (tierExcludeConflicts secureItems)}";
+        }
+        {
+          assertion = tierExcludeConflicts bulkItems == [ ];
+          message = "my.backup (bulk): cross-item exclude conflicts: ${lib.concatStringsSep "; " (tierExcludeConflicts bulkItems)}";
+        }
+      ]
+      ++ lib.mapAttrsToList (name: item: {
+        assertion = lib.unique (dumpOutputs item) == dumpOutputs item;
+        message = "my.backup.items.${name}: duplicate dump output filename among sqlite, postgres, and command targets (${lib.concatStringsSep ", " (dumpOutputs item)}).";
+      }) cfg.items
+      ++ lib.mapAttrsToList (name: item: {
+        assertion = !lib.any isPrivateTmpPath (item.paths ++ item.sqlite);
+        message = "my.backup.items.${name}: paths under /tmp or /var/tmp are hidden from backup units by PrivateTmp=true.";
+      }) cfg.items;
 
       services.restic.backups = lib.mapAttrs' (
         d: dest:
@@ -490,10 +611,10 @@ in
           inherit (cfg.bulk) passwordFile;
           extraOptions = dest.resticExtraOptions;
           # Like the secure tier, a failed dump still backs up the rest; the
-          # first ExecStartPost then fails the job (alert, no marker). Prune
-          # and check come after that check, so an incomplete snapshot never
-          # prunes a complete one.
-          backupPrepareCommand = "${mkDumpScript "bulk" bulkItems} ${bulkStage d}/dumps || touch ${bulkStage d}/incomplete";
+          # first ExecStartPost tags it incomplete and fails the job (alert, no
+          # marker). Prune and check come after that check, so an incomplete
+          # snapshot never prunes a complete one.
+          backupPrepareCommand = "${mkDumpScript "bulk" bulkItems} ${bulkStage d}/dumps bulk-${d} || touch ${bulkStage d}/incomplete";
           backupCleanupCommand = "rm -rf ${bulkStage d}";
           paths = [ "${bulkStage d}/dumps" ] ++ allOf "paths" bulkItems;
           exclude = allOf "exclude" bulkItems;
@@ -520,13 +641,23 @@ in
               # upstream's unit only has ssh on PATH; restic execs `rclone`.
               path = [ pkgs.rclone ];
               onFailure = [ "backup-notify-failure@restic-backups-bulk-${d}.service" ];
+              postStop = lib.mkAfter ''
+                ${recoverStoppedUnits "bulk-${d}"}
+              '';
               serviceConfig.ExecStartPost = [
                 "${pkgs.writeShellScript "backup-bulk-complete" ''
-                  [ ! -e ${bulkStage d}/incomplete ] || { echo "ERROR: backed up without the failed items above" >&2; exit 1; }
+                  if [ -e ${bulkStage d}/incomplete ]; then
+                    ${restic} tag --add incomplete latest || echo "WARN: failed to tag incomplete snapshot" >&2
+                    echo "ERROR: backed up without the failed items above" >&2
+                    exit 1
+                  fi
                 ''}"
               ]
               ++ lib.optionals (cfg.bulk.pruneOpts != [ ]) [
                 "${restic} unlock"
+                # Remove prior incomplete snapshots before applying complete-snapshot
+                # retention so partial snapshots never displace earlier complete ones.
+                "${restic} forget --tag incomplete --keep-last 0 --unsafe-allow-remove-all"
                 "${restic} forget --prune ${lib.concatStringsSep " " cfg.bulk.pruneOpts}"
               ]
               ++ lib.optional (
@@ -556,6 +687,9 @@ in
                 pkgs.rclone
               ]
               ++ agePluginPkgs;
+              postStop = ''
+                ${recoverStoppedUnits "secure"}
+              '';
               serviceConfig = {
                 Type = "oneshot";
                 PrivateTmp = true;
@@ -590,7 +724,9 @@ in
               serviceConfig.Type = "oneshot";
               scriptArgs = "%i";
               script = ''
-                ${notifyCmd} high ${esc "${host} backup FAILED"} "unit $1 failed — journalctl -u $1"
+                fail_cs=$(${pkgs.gawk}/bin/awk '{printf "%d", $1 * 100}' /proc/uptime)
+                ${notifyCmd} high ${esc "${host} backup FAILED"} "unit $1 failed — journalctl -u $1" \
+                  || echo "WARN: failure notification command failed for $1" >&2
                 ${lib.optionalString (hb.pingKeyFile != null) ''
                   # %i is the instance name — no ".service" suffix
                   case "$1" in
@@ -598,7 +734,7 @@ in
                     restic-backups-bulk-*) job=''${1#restic-backups-}; job=''${job%.service} ;;
                     *) job= ;;
                   esac
-                  [ -z "$job" ] || ${heartbeat} "$job" fail
+                  [ -z "$job" ] || ${heartbeat} "$job" fail "$fail_cs"
                 ''}
               '';
             };

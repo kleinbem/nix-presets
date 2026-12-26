@@ -19,16 +19,27 @@ def log(msg, color=BLUE):
     print(f"{color}{BOLD}[atlas]{NC} {msg}", file=sys.stderr)
 
 
+DEFAULT_FLAKE_ROOT = os.environ.get(
+    "ATLAS_FLAKE_ROOT", "/home/martin/Develop/github.com/kleinbem/nix"
+)
+DEFAULT_HOST = os.environ.get("ATLAS_HOST", "nixos-nvme")
+
+
 # --- CORE ENGINE ---
 class AtlasEngine:
-    def __init__(self, flake_root="/home/martin/Develop/github.com/kleinbem/nix"):
+    def __init__(
+        self,
+        flake_root: str = DEFAULT_FLAKE_ROOT,
+        host: str = DEFAULT_HOST,
+    ) -> None:
         self.flake_root = flake_root
+        self.host = host
 
-    def nix_eval(self, expr):
+    def nix_eval(self, expr: str) -> dict:
         """Evaluates a Nix expression against the host config."""
         try:
             # Modern Flake evaluation syntax
-            attr_path = f".#nixosConfigurations.nixos-nvme.config.{expr}"
+            attr_path = f".#nixosConfigurations.{self.host}.config.{expr}"
             result = subprocess.run(
                 ["nix", "eval", "--json", "--impure", attr_path],
                 capture_output=True,
@@ -75,7 +86,7 @@ class AtlasEngine:
         )
         for rel_path in (
             "nix/shared.yaml",
-            "nix/per-host/nixos-nvme.yaml",
+            f"nix/per-host/{self.host}.yaml",
             "infra/terraform.yaml",
         ):
             secrets_path = os.path.join(secrets_root, rel_path)
@@ -155,9 +166,13 @@ def cmd_status(engine: AtlasEngine):
     print(f"{'Container':<18} | {'Status':<10} | {'Profile':<12} | {'Endpoint':<20}")
     print(f"{'-' * 18}-+-{'-' * 10}-+-{'-' * 12}-+-{'-' * 20}")
 
+    if not isinstance(containers, dict) or "error" in containers:
+        return
+
     for name, cfg in sorted(containers.items()):
-        if "error" in containers:
-            break
+        # Skip namespace-level scalar options such as standaloneRunner.
+        if not isinstance(cfg, dict):
+            continue
 
         # Systemd Check
         unit = f"container@{name}.service"
@@ -185,7 +200,10 @@ def cmd_status(engine: AtlasEngine):
     )
 
 
-def cmd_mcp_launch(engine: AtlasEngine, server, command):
+def cmd_mcp_launch(engine: AtlasEngine, server: str, command: list[str]) -> int:
+    if not command:
+        log("No command provided for MCP launch.", RED)
+        return 2
     log(f"Securely launching MCP server: {server}")
     env = os.environ.copy()
 
@@ -198,13 +216,23 @@ def cmd_mcp_launch(engine: AtlasEngine, server, command):
         if key:
             env["BRAVE_API_KEY"] = key
 
-    subprocess.run(command, env=env)
+    result = subprocess.run(command, env=env, check=False)
+    return result.returncode
 
 
-def main():
-    engine = AtlasEngine()
+def main() -> int:
     parser = argparse.ArgumentParser(
         prog="atlas", description="Sanctuary Workspace Toolkit"
+    )
+    parser.add_argument(
+        "--flake-root",
+        default=DEFAULT_FLAKE_ROOT,
+        help="Path to the fleet Nix flake checkout (env: ATLAS_FLAKE_ROOT)",
+    )
+    parser.add_argument(
+        "--host",
+        default=DEFAULT_HOST,
+        help="NixOS host configuration name to evaluate (env: ATLAS_HOST)",
     )
     subparsers = parser.add_subparsers(dest="command")
 
@@ -220,13 +248,15 @@ def main():
     launch.add_argument("exec", nargs=argparse.REMAINDER)
 
     args = parser.parse_args()
+    engine = AtlasEngine(flake_root=args.flake_root, host=args.host)
     if args.command == "status":
         cmd_status(engine)
-    elif args.command == "mcp" and args.sub == "launch":
-        cmd_mcp_launch(engine, args.server, args.exec)
-    else:
-        parser.print_help()
+        return 0
+    if args.command == "mcp" and args.sub == "launch":
+        return cmd_mcp_launch(engine, args.server, args.exec)
+    parser.print_help()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

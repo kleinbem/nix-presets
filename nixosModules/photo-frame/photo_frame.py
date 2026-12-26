@@ -36,6 +36,7 @@ _files: list[str] = []
 _scanned = float("-inf")
 _recent: collections.deque[str] = collections.deque()
 _recent_set: set[str] = set()
+_in_flight: collections.Counter[str] = collections.Counter()
 _lock = threading.Lock()
 # Renders are memory-heavy; a few at a time is plenty for wall panels.
 _renders = threading.BoundedSemaphore(2)
@@ -45,48 +46,53 @@ def _walk_error(err: OSError) -> None:
     print(f"cannot read {err.filename}: {err.strerror}", file=sys.stderr, flush=True)
 
 
-def _photos() -> list[str]:
+def _photos_locked() -> list[str]:
     global _files, _scanned
+    if time.monotonic() - _scanned > RESCAN_SECONDS:
+        found = []
+        for root, _dirs, names in os.walk(PHOTO_DIR, onerror=_walk_error):
+            found += [
+                os.path.join(root, n) for n in names if n.lower().endswith(EXTENSIONS)
+            ]
+        _files, _scanned = found, time.monotonic()
+    return _files
+
+
+def _claim_next(tried: set[str]) -> tuple[str | None, int]:
+    """Atomically choose and reserve an untried photo not currently in flight."""
     with _lock:
-        if time.monotonic() - _scanned > RESCAN_SECONDS:
-            found = []
-            for root, _dirs, names in os.walk(PHOTO_DIR, onerror=_walk_error):
-                found += [
-                    os.path.join(root, n)
-                    for n in names
-                    if n.lower().endswith(EXTENSIONS)
-                ]
-            _files, _scanned = found, time.monotonic()
-        return _files
+        files = _photos_locked()
+        total = len(files)
+        if not files:
+            return None, 0
+        available = [f for f in files if f not in tried]
+        if not available:
+            return None, total
+        fresh = [f for f in available if not _in_flight[f] and f not in _recent_set]
+        if fresh:
+            choice = random.choice(fresh)
+        else:
+            stale = [f for f in available if not _in_flight[f]]
+            choice = random.choice(stale or available)
+        _in_flight[choice] += 1
+        return choice, total
 
 
-def _candidates() -> list[str]:
-    """All photos, the ones not shown recently first, each group shuffled."""
-    files = _photos()
+def _release(path: str, *, served: bool, total: int) -> None:
+    """Release this request's reservation and record history only if served."""
     with _lock:
-        fresh = [f for f in files if f not in _recent_set]
-        stale = [f for f in files if f in _recent_set]
-    random.shuffle(fresh)
-    random.shuffle(stale)
-    return fresh + stale
-
-
-def _forget(path: str) -> None:
-    with _lock:
-        if path in _recent_set:
-            _recent_set.discard(path)
-            _recent.remove(path)
-
-
-def _remember(path: str, total: int) -> None:
-    # Don't repeat a photo until most of the others have been shown.
-    keep = max(0, min(total - 1, total * 3 // 4))
-    with _lock:
-        if path not in _recent_set:
-            _recent.append(path)
-            _recent_set.add(path)
-        while len(_recent) > keep:
-            _recent_set.discard(_recent.popleft())
+        if _in_flight[path] > 1:
+            _in_flight[path] -= 1
+        else:
+            _in_flight.pop(path, None)
+        if served:
+            # Don't repeat a photo until most of the others have been shown.
+            keep = max(0, min(total - 1, total * 3 // 4))
+            if path not in _recent_set:
+                _recent.append(path)
+                _recent_set.add(path)
+            while len(_recent) > keep:
+                _recent_set.discard(_recent.popleft())
 
 
 def _open_regular(path: str):
@@ -118,6 +124,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def setup(self):
         super().setup()
+        self._deadline_at = time.monotonic() + self.deadline
         self._deadline = threading.Timer(self.deadline, self._cut)
         self._deadline.daemon = True
         self._deadline.start()
@@ -147,31 +154,45 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._send(400, b"bad size", "text/plain")
             return
-        candidates = _candidates()
-        if not candidates:
-            self._send(404, b"no photos", "text/plain")
-            return
-        for path in candidates:
-            # Reserve it, so a parallel request picks another photo.
-            _remember(path, len(candidates))
-            if not _renders.acquire(timeout=15):
-                _forget(path)
+        tried: set[str] = set()
+        saw_any = False
+        while True:
+            remaining = self._deadline_at - time.monotonic()
+            if remaining <= 0:
+                return
+            path, total = _claim_next(tried)
+            if total == 0:
+                self._send(404, b"no photos", "text/plain")
+                return
+            saw_any = True
+            if path is None:
+                break
+            tried.add(path)
+            if not _renders.acquire(timeout=min(15.0, remaining)):
+                _release(path, served=False, total=total)
+                if self._deadline_at - time.monotonic() <= 0:
+                    return
                 self._send(503, b"busy", "text/plain")
                 return
             try:
                 body = _render(path, w, h)
             except (OSError, ValueError, Image.DecompressionBombError) as err:
                 self.log_message("skipping %s: %s", path, err)
-                _forget(path)
+                _release(path, served=False, total=total)
                 continue
             finally:
                 _renders.release()
+            served = False
             try:
                 self._send(200, body, "image/jpeg")
+                served = True
             except OSError:
-                _forget(path)  # the panel didn't get it
+                pass
+            finally:
+                _release(path, served=served, total=total)
             return
-        self._send(500, b"no readable photo", "text/plain")
+        if saw_any and self._deadline_at - time.monotonic() > 0:
+            self._send(500, b"no readable photo", "text/plain")
 
     def _send(self, code: int, body: bytes, ctype: str) -> None:
         self.send_response(code)
