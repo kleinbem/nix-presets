@@ -334,10 +334,10 @@ in
           # and merge our declarative keys into it.
           herdrConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
             configPath="${config.xdg.configHome}/herdr/config.toml"
-            if [ ! -e "$configPath" ]; then
-              run install -Dm644 ${herdrConfigFile} "$configPath"
-            elif [ -L "$configPath" ]; then
+            if [ -L "$configPath" ]; then
               run rm -f "$configPath"
+              run install -Dm644 ${herdrConfigFile} "$configPath"
+            elif [ ! -e "$configPath" ]; then
               run install -Dm644 ${herdrConfigFile} "$configPath"
             else
               tmpConfig=$(mktemp --suffix=.toml)
@@ -403,14 +403,14 @@ in
               ''
                 pluginsJson="${config.xdg.configHome}/herdr/plugins.json"
                 if [ -f "$pluginsJson" ] && ${pkgs.gnugrep}/bin/grep -q '"kleinbem\.fleet"' "$pluginsJson"; then
-                  if command -v herdr >/dev/null 2>&1; then
-                    run ${pkgs.coreutils}/bin/timeout 15 herdr plugin unlink kleinbem.fleet >/dev/null 2>&1 || true
-                  elif [ -z "''${DRY_RUN:-}" ]; then
-                    tmpPlugins=$(${pkgs.coreutils}/bin/mktemp)
-                    if ${pkgs.jq}/bin/jq 'if type == "array" then map(select(.id != "kleinbem.fleet")) else del(."kleinbem.fleet") end' "$pluginsJson" > "$tmpPlugins"; then
-                      ${pkgs.coreutils}/bin/mv -f "$tmpPlugins" "$pluginsJson"
-                    else
-                      ${pkgs.coreutils}/bin/rm -f "$tmpPlugins"
+                  if ! (command -v herdr >/dev/null 2>&1 && run ${pkgs.coreutils}/bin/timeout 15 herdr plugin unlink kleinbem.fleet >/dev/null 2>&1); then
+                    if [ -z "''${DRY_RUN:-}" ]; then
+                      tmpPlugins=$(${pkgs.coreutils}/bin/mktemp)
+                      if ${pkgs.jq}/bin/jq 'if type == "array" then map(select(.id != "kleinbem.fleet")) else del(."kleinbem.fleet") end' "$pluginsJson" > "$tmpPlugins"; then
+                        ${pkgs.coreutils}/bin/mv -f "$tmpPlugins" "$pluginsJson"
+                      else
+                        ${pkgs.coreutils}/bin/rm -f "$tmpPlugins"
+                      fi
                     fi
                   fi
                 fi
