@@ -18,6 +18,7 @@ let
         ];
         # Electron picks its key store from the desktop name; Hyprland and Sway would get a
         # plaintext fallback and lose the sign-in that GNOME stored in the login keyring.
+        # no-link: intentional Chromium/Electron os_crypt desktop detection behavior.
         postFixup = (oldAttrs.postFixup or "") + ''
           wrapProgram $out/bin/claude-desktop --add-flags "--password-store=gnome-libsecret"
         '';

@@ -26,13 +26,16 @@ let
       fi
       ${lib.optionalString chrony.enable ''
         # CSV fields: 5 = system time offset, 14 = leap status.
+        echo "# HELP node_chrony_synchronized 1 when chrony's leap status is Normal."
+        echo "# TYPE node_chrony_synchronized gauge"
         if t=$(${chrony.package}/bin/chronyc -c tracking 2>/dev/null); then
-          echo "# HELP node_chrony_synchronized 1 when chrony's leap status is Normal."
-          echo "# TYPE node_chrony_synchronized gauge"
           [ "$(echo "$t" | ${pkgs.coreutils}/bin/cut -d, -f14)" = Normal ] && echo "node_chrony_synchronized 1" || echo "node_chrony_synchronized 0"
           echo "# HELP node_chrony_system_offset_seconds Offset of the system clock from NTP time."
           echo "# TYPE node_chrony_system_offset_seconds gauge"
           echo "node_chrony_system_offset_seconds $(echo "$t" | ${pkgs.coreutils}/bin/cut -d, -f5)"
+        else
+          # Emit 0 on collection failure so ClockNotSynced alerts instead of going silent.
+          echo "node_chrony_synchronized 0"
         fi
       ''}
     } > "$out.tmp"
@@ -49,7 +52,7 @@ let
       echo "nix_store_paths_total $paths"
 
       if roots_out=$(${config.nix.package}/bin/nix-store --gc --print-roots 2>/dev/null); then
-        roots=$(printf '%s\n' "$roots_out" | ${pkgs.gnugrep}/bin/grep -E '^"/' | ${pkgs.gnugrep}/bin/grep -cvE '^"(/proc/|/nix/var/nix/temproots/)' || true)
+        roots=$(printf '%s\n' "$roots_out" | ${pkgs.gnugrep}/bin/grep -E '^"?/' | ${pkgs.gnugrep}/bin/grep -cvE '^"?(/proc/|/nix/var/nix/temproots/)' || true)
         echo "# HELP nix_gc_roots_total Persistent GC roots holding store paths."
         echo "# TYPE nix_gc_roots_total gauge"
         echo "nix_gc_roots_total $roots"

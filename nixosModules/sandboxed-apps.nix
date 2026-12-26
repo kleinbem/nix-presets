@@ -49,9 +49,15 @@ in
       description = "Additional sandboxed apps to install alongside `apps` (e.g. `zotero` on hosts that allowlist its runtime).";
     };
     extraBindRw = lib.mkOption {
-      type = lib.types.attrsOf (lib.types.listOf lib.types.str);
+      type = lib.types.submodule {
+        options.lmstudio = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ ];
+          description = "Host-specific read-write bind paths for LM Studio.";
+        };
+      };
       default = { };
-      description = "Host-specific read-write bind paths keyed by app name (e.g. `lmstudio = [ \"/var/lib/images/lmstudio\" ]`).";
+      description = "Host-specific read-write bind paths keyed by supported app name (currently only `lmstudio`).";
     };
   };
 

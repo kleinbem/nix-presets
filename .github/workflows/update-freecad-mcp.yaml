@@ -32,6 +32,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           token: ${{ steps.app-token.outputs.token }}
           persist-credentials: false
 
@@ -62,18 +63,20 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           BRANCH_NAME="auto-update/freecad-mcp"
-          MAIN_SHA=$(gh api "repos/$REPO/git/ref/heads/main" --jq .object.sha)
+          # Base the update branch on the exact checked-out SHA that was built
+          # and verified so intervening commits on main are never reverted.
+          BASE_SHA=$(git rev-parse HEAD)
 
           if gh api "repos/$REPO/git/ref/heads/$BRANCH_NAME" >/dev/null 2>&1; then
-            gh api -X PATCH "repos/$REPO/git/refs/heads/$BRANCH_NAME" -f sha="$MAIN_SHA" -F force=true >/dev/null
+            gh api -X PATCH "repos/$REPO/git/refs/heads/$BRANCH_NAME" -f sha="$BASE_SHA" -F force=true >/dev/null
           else
-            gh api "repos/$REPO/git/refs" -f ref="refs/heads/$BRANCH_NAME" -f sha="$MAIN_SHA" >/dev/null
+            gh api "repos/$REPO/git/refs" -f ref="refs/heads/$BRANCH_NAME" -f sha="$BASE_SHA" >/dev/null
           fi
 
           jq -n \
             --arg repo "$REPO" \
             --arg branch "$BRANCH_NAME" \
-            --arg sha "$MAIN_SHA" \
+            --arg sha "$BASE_SHA" \
             --arg headline "chore: update freecad-mcp to ${VERSION}" \
             --arg content "$(base64 -w0 pkgs/freecad-mcp.nix)" \
             --arg query 'mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { oid } } }' \
@@ -101,14 +104,19 @@ jobs:
           EOF
           sed -i "s|@VERSION@|${VERSION}|" "$BODY_FILE"
 
-          gh pr create \
-            --title "chore: update freecad-mcp to ${VERSION}" \
-            --body-file "$BODY_FILE" \
-            --head "$BRANCH_NAME" \
-            --base main \
-            --label dependencies || true
-
-          echo "pull-request-number=$(gh pr view "$BRANCH_NAME" --json number --jq .number)" >> "$GITHUB_OUTPUT"
+          PR_NUM=$(gh pr list --head "$BRANCH_NAME" --base main --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
+          if [ -z "$PR_NUM" ]; then
+            PR_URL=$(gh pr create \
+              --title "chore: update freecad-mcp to ${VERSION}" \
+              --body-file "$BODY_FILE" \
+              --head "$BRANCH_NAME" \
+              --base main \
+              --label dependencies)
+            PR_URL=${PR_URL%$'\r'}
+            PR_NUM="${PR_URL##*/}"
+          fi
+          [[ $PR_NUM =~ ^[0-9]+$ ]]
+          echo "pull-request-number=$PR_NUM" >> "$GITHUB_OUTPUT"
 
       # Fully hands-off: update-freecad-mcp.sh's own full-package rebuild is
       # the gate, so squash-merge immediately.

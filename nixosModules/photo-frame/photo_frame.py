@@ -7,7 +7,7 @@ progressive), EXIF-rotated and cropped to fill the screen. GET /healthz -> ok.
 import collections
 import io
 import os
-import random
+import secrets
 import socket
 import stat
 import sys
@@ -36,6 +36,7 @@ _files: list[str] = []
 _scanned = float("-inf")
 _recent: collections.deque[str] = collections.deque()
 _recent_set: set[str] = set()
+_in_flight: collections.Counter[str] = collections.Counter()
 _lock = threading.Lock()
 # Renders are memory-heavy; a few at a time is plenty for wall panels.
 _renders = threading.BoundedSemaphore(2)
@@ -45,48 +46,80 @@ def _walk_error(err: OSError) -> None:
     print(f"cannot read {err.filename}: {err.strerror}", file=sys.stderr, flush=True)
 
 
-def _photos() -> list[str]:
+def _photos_locked() -> list[str]:
     global _files, _scanned
-    with _lock:
-        if time.monotonic() - _scanned > RESCAN_SECONDS:
-            found = []
-            for root, _dirs, names in os.walk(PHOTO_DIR, onerror=_walk_error):
-                found += [
-                    os.path.join(root, n)
-                    for n in names
-                    if n.lower().endswith(EXTENSIONS)
-                ]
-            _files, _scanned = found, time.monotonic()
-        return _files
+    if time.monotonic() - _scanned > RESCAN_SECONDS:
+        found = []
+        for root, _dirs, names in os.walk(PHOTO_DIR, onerror=_walk_error):
+            found += [
+                os.path.join(root, n) for n in names if n.lower().endswith(EXTENSIONS)
+            ]
+        _files, _scanned = found, time.monotonic()
+    return _files
 
 
-def _candidates() -> list[str]:
-    """All photos, the ones not shown recently first, each group shuffled."""
-    files = _photos()
+def _shuffle(items: list[str]) -> list[str]:
+    """Fisher-Yates shuffle using CSPRNG so popping from the end is O(1)."""
+    for i in range(len(items) - 1, 0, -1):
+        j = secrets.randbelow(i + 1)
+        items[i], items[j] = items[j], items[i]
+    return items
+
+
+def _snapshot_candidates() -> tuple[list[str], list[str], int]:
+    """Snapshot the library once per request into shuffled fresh and stale pools."""
     with _lock:
+        files = _photos_locked()
+        total = len(files)
+        if not files:
+            return [], [], 0
         fresh = [f for f in files if f not in _recent_set]
         stale = [f for f in files if f in _recent_set]
-    random.shuffle(fresh)
-    random.shuffle(stale)
-    return fresh + stale
+    return _shuffle(fresh), _shuffle(stale), total
 
 
-def _forget(path: str) -> None:
+def _claim_from_pools(
+    fresh: list[str], stale: list[str], deferred: list[str]
+) -> str | None:
+    """Atomically reserve the next available photo from the shrinking pools."""
     with _lock:
-        if path in _recent_set:
-            _recent_set.discard(path)
-            _recent.remove(path)
+        while fresh:
+            candidate = fresh.pop()
+            if candidate in _recent_set:
+                stale.append(candidate)
+                continue
+            if not _in_flight[candidate]:
+                _in_flight[candidate] += 1
+                return candidate
+            deferred.append(candidate)
+        while stale:
+            candidate = stale.pop()
+            if not _in_flight[candidate]:
+                _in_flight[candidate] += 1
+                return candidate
+            deferred.append(candidate)
+        if deferred:
+            candidate = deferred.pop()
+            _in_flight[candidate] += 1
+            return candidate
+        return None
 
 
-def _remember(path: str, total: int) -> None:
-    # Don't repeat a photo until most of the others have been shown.
-    keep = max(0, min(total - 1, total * 3 // 4))
+def _release(path: str, *, served: bool, total: int) -> None:
+    """Release this request's reservation and record history only if served."""
     with _lock:
-        if path not in _recent_set:
-            _recent.append(path)
-            _recent_set.add(path)
-        while len(_recent) > keep:
-            _recent_set.discard(_recent.popleft())
+        if _in_flight[path] > 1:
+            _in_flight[path] -= 1
+        else:
+            _in_flight.pop(path, None)
+        if served:
+            # Don't repeat a photo until most of the others have been shown.
+            keep = max(0, min(total - 1, total * 3 // 4))
+            if path not in _recent_set:
+                _recent.append(path)
+                _recent_set.add(path)
+            while len(_recent) > keep:
+                _recent_set.discard(_recent.popleft())
 
 
 def _open_regular(path: str):
@@ -118,6 +151,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def setup(self):
         super().setup()
+        self._deadline_at = time.monotonic() + self.deadline
         self._deadline = threading.Timer(self.deadline, self._cut)
         self._deadline.daemon = True
         self._deadline.start()
@@ -147,31 +181,43 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._send(400, b"bad size", "text/plain")
             return
-        candidates = _candidates()
-        if not candidates:
+        fresh, stale, total = _snapshot_candidates()
+        if total == 0:
             self._send(404, b"no photos", "text/plain")
             return
-        for path in candidates:
-            # Reserve it, so a parallel request picks another photo.
-            _remember(path, len(candidates))
-            if not _renders.acquire(timeout=15):
-                _forget(path)
+        deferred: list[str] = []
+        while True:
+            remaining = self._deadline_at - time.monotonic()
+            if remaining <= 0:
+                return
+            path = _claim_from_pools(fresh, stale, deferred)
+            if path is None:
+                break
+            if not _renders.acquire(timeout=min(15.0, remaining)):
+                _release(path, served=False, total=total)
+                if self._deadline_at - time.monotonic() <= 0:
+                    return
                 self._send(503, b"busy", "text/plain")
                 return
+            served = False
             try:
-                body = _render(path, w, h)
-            except (OSError, ValueError, Image.DecompressionBombError) as err:
-                self.log_message("skipping %s: %s", path, err)
-                _forget(path)
-                continue
+                try:
+                    body = _render(path, w, h)
+                except (OSError, ValueError, Image.DecompressionBombError) as err:
+                    self.log_message("skipping %s: %s", path, err)
+                    continue
+                finally:
+                    _renders.release()
+                try:
+                    self._send(200, body, "image/jpeg")
+                    served = True
+                except OSError:
+                    pass
+                return
             finally:
-                _renders.release()
-            try:
-                self._send(200, body, "image/jpeg")
-            except OSError:
-                _forget(path)  # the panel didn't get it
-            return
-        self._send(500, b"no readable photo", "text/plain")
+                _release(path, served=served, total=total)
+        if self._deadline_at - time.monotonic() > 0:
+            self._send(500, b"no readable photo", "text/plain")
 
     def _send(self, code: int, body: bytes, ctype: str) -> None:
         self.send_response(code)
