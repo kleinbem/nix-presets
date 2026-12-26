@@ -36,6 +36,10 @@ in
         ${pkgs.coreutils}/bin/mkdir -p /root/.config/attic
         # Write config.toml directly so the push token never appears in process argv.
         token=$(${pkgs.coreutils}/bin/tr -d '[:space:]' < ${lib.escapeShellArg cfg.tokenFile})
+        if [ -z "$token" ]; then
+          echo "attic-login: empty token in ${cfg.tokenFile}" >&2
+          exit 1
+        fi
         token=''${token//\\/\\\\}
         token=''${token//\"/\\\"}
         tmp=$(${pkgs.coreutils}/bin/mktemp /root/.config/attic/config.toml.XXXXXX)

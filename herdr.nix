@@ -92,6 +92,7 @@ let
       flock 9
       prev=$(cat "$state_file" 2>/dev/null || true)
       printf '%s\n' "$status" >"$state_file"
+      exec 9>&-
 
       pane_json=$(herdr pane get "$pane" 2>/dev/null || echo '{}')
       case "$status" in
@@ -107,7 +108,6 @@ let
           ;;
         *) exit 0 ;;
       esac
-      exec 9>&-
 
       ws=$(jq -r '.result.pane.workspace_id // empty' <<<"$pane_json")
       label=$(herdr workspace get "$ws" 2>/dev/null | jq -r '.result.workspace.label // empty' || true)
