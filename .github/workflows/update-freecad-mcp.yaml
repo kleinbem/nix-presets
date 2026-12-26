@@ -104,17 +104,18 @@ jobs:
           EOF
           sed -i "s|@VERSION@|${VERSION}|" "$BODY_FILE"
 
-          PR_NUM=$(gh pr list --head "$BRANCH_NAME" --base main --state open --json number --jq '.[0].number // empty')
+          PR_NUM=$(gh pr list --head "$BRANCH_NAME" --base main --state open --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')
           if [ -z "$PR_NUM" ]; then
-            gh pr create \
+            PR_URL=$(gh pr create \
               --title "chore: update freecad-mcp to ${VERSION}" \
               --body-file "$BODY_FILE" \
               --head "$BRANCH_NAME" \
               --base main \
-              --label dependencies
-            PR_NUM=$(gh pr view "$BRANCH_NAME" --json number --jq .number)
+              --label dependencies)
+            PR_URL=${PR_URL%$'\r'}
+            PR_NUM="${PR_URL##*/}"
           fi
-          [ -n "$PR_NUM" ]
+          [[ $PR_NUM =~ ^[0-9]+$ ]]
           echo "pull-request-number=$PR_NUM" >> "$GITHUB_OUTPUT"
 
       # Fully hands-off: update-freecad-mcp.sh's own full-package rebuild is

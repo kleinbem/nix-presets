@@ -241,9 +241,14 @@ let
       set -euo pipefail
       exec 9>/run/backup-dump.lock
       ${pkgs.util-linux}/bin/flock 9
+      dir=${esc stateDir}/stopped/${esc tag}
+      [ -d "$dir" ] || exit 0
       rc=0
-      for f in ${esc stateDir}/stopped-${esc tag}-*; do
+      for f in "$dir"/*; do
         [ -f "$f" ] || continue
+        case "$f" in
+          *.tmp) continue ;;
+        esac
         mapfile -t units < "$f"
         if [ "''${#units[@]}" -eq 0 ] || ${systemctl} start "''${units[@]}"; then
           ${pkgs.coreutils}/bin/rm -f "$f"
@@ -274,24 +279,49 @@ let
             # one job's restart retakes the app's lock while another dumps.
             exec 9>/run/backup-dump.lock
             ${pkgs.util-linux}/bin/flock 9
+            state_dir=${esc stateDir}/stopped/"$tag"
+            state_file="$state_dir"/${esc name}
             stopped=()
+            # Preserve any units left stopped by a previously failed recovery.
+            if [ -f "$state_file" ]; then
+              mapfile -t stopped < "$state_file"
+            fi
+            to_stop=()
             for u in ${lib.escapeShellArgs item.stopUnits}; do
-              ! ${systemctl} is-active -q "$u" || stopped+=("$u")
+              if ${systemctl} is-active -q "$u"; then
+                to_stop+=("$u")
+                seen=0
+                for s in "''${stopped[@]}"; do
+                  if [ "$s" = "$u" ]; then
+                    seen=1
+                    break
+                  fi
+                done
+                [ "$seen" -eq 1 ] || stopped+=("$u")
+              fi
             done
-            state_file=${esc stateDir}/stopped-"$tag"-${esc name}
             restart_stopped() {
-              [ "''${#stopped[@]}" -eq 0 ] || ${systemctl} start "''${stopped[@]}"
-              ${pkgs.coreutils}/bin/rm -f "$state_file"
+              local trap_rc=$?
+              if [ "''${#stopped[@]}" -gt 0 ]; then
+                if ${systemctl} start "''${stopped[@]}"; then
+                  ${pkgs.coreutils}/bin/rm -f "$state_file"
+                else
+                  [ "$trap_rc" -ne 0 ] || trap_rc=1
+                fi
+              fi
+              exit "$trap_rc"
             }
             trap restart_stopped EXIT
-            if [ "''${#stopped[@]}" -gt 0 ]; then
-              printf '%s\n' "''${stopped[@]}" > "$state_file"
-              ${systemctl} stop "''${stopped[@]}"
+            if [ "''${#to_stop[@]}" -gt 0 ]; then
+              ${pkgs.coreutils}/bin/mkdir -p "$state_dir"
+              printf '%s\n' "''${stopped[@]}" > "$state_file.tmp"
+              ${pkgs.coreutils}/bin/mv -f "$state_file.tmp" "$state_file"
+              ${systemctl} stop "''${to_stop[@]}"
             fi
           ''}
           mkdir -p "$out"/${esc name}
           ${lib.concatMapStrings (p: ''
-            [ -f ${esc p} ] || { echo "ERROR: SQLite source ${p} is missing" >&2; exit 1; }
+            [ -f ${esc p} ] || { echo ${esc "ERROR: SQLite source ${p} is missing"} >&2; exit 1; }
             ${pkgs.sqlite}/bin/sqlite3 ${esc p} ".backup '$out/${name}/${baseNameOf p}'"
           '') item.sqlite}
           ${lib.concatMapStrings (pg: ''
@@ -610,16 +640,53 @@ in
 
       services.restic.backups = lib.mapAttrs' (
         d: dest:
+        let
+          # Tag partial snapshots atomically at backup creation time rather than
+          # mutating `latest` post-hoc (which can misclassify another writer's
+          # or clock-skewed snapshot, or leave an untagged partial on failure).
+          bulkRestic = pkgs.writeShellApplication {
+            name = "restic";
+            text = ''
+              args=()
+              injected=0
+              skip_next=0
+              for arg in "$@"; do
+                args+=("$arg")
+                if [ "$injected" -eq 1 ]; then
+                  continue
+                fi
+                if [ "$skip_next" -eq 1 ]; then
+                  skip_next=0
+                  continue
+                fi
+                case "$arg" in
+                  -o|--option) skip_next=1 ;;
+                  -*) ;;
+                  backup)
+                    if [ -e ${esc (bulkStage d)}/incomplete ]; then
+                      args+=(--tag incomplete)
+                    fi
+                    injected=1
+                    ;;
+                  *) injected=1 ;;
+                esac
+              done
+              exec ${lib.getExe pkgs.restic} "''${args[@]}"
+            '';
+          };
+        in
         lib.nameValuePair "bulk-${d}" {
           initialize = true;
+          package = bulkRestic;
           repository = "rclone:${dest.remote}/restic/${host}";
           inherit (dest) rcloneConfigFile;
           inherit (cfg.bulk) passwordFile;
           extraOptions = dest.resticExtraOptions;
           # Like the secure tier, a failed dump still backs up the rest; the
-          # first ExecStartPost tags it incomplete and fails the job (alert, no
-          # marker). Prune and check come after that check, so an incomplete
-          # snapshot never prunes a complete one.
+          # wrapper above tags the snapshot `incomplete` at creation time and
+          # the first ExecStartPost fails the job (alert, no marker). Prune and
+          # check come after that check, so an incomplete snapshot never prunes
+          # a complete one.
           backupPrepareCommand = "${mkDumpScript "bulk" bulkItems} ${bulkStage d}/dumps bulk-${d} || touch ${bulkStage d}/incomplete";
           backupCleanupCommand = "rm -rf ${bulkStage d}";
           paths = [ "${bulkStage d}/dumps" ] ++ allOf "paths" bulkItems;
@@ -653,8 +720,7 @@ in
               serviceConfig.ExecStartPost = [
                 "${pkgs.writeShellScript "backup-bulk-complete" ''
                   if [ -e ${bulkStage d}/incomplete ]; then
-                    ${restic} tag --add incomplete latest || echo "WARN: failed to tag incomplete snapshot" >&2
-                    echo "ERROR: backed up without the failed items above" >&2
+                    echo "ERROR: backed up without the failed items above (snapshot tagged incomplete)" >&2
                     exit 1
                   fi
                 ''}"

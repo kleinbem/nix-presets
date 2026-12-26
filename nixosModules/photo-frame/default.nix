@@ -48,49 +48,61 @@ in
     };
   };
 
-  config = lib.mkIf cfg.enable {
-    assertions = [
-      {
-        # ProtectHome hides these from the service.
-        assertion =
-          !lib.any (p: cfg.photoDir == p || lib.hasPrefix "${p}/" cfg.photoDir) [
-            "/home"
-            "/root"
-            "/run/user"
-          ];
-        message = "my.services.photo-frame.photoDir must not be under /home, /root or /run/user.";
-      }
-    ];
+  config =
+    let
+      normPhotoDir = lib.removeSuffix "/" cfg.photoDir;
+      isCanonicalAbsPath =
+        lib.hasPrefix "/" cfg.photoDir
+        && !lib.hasInfix "//" cfg.photoDir
+        && !lib.any (seg: seg == "." || seg == "..") (lib.splitString "/" cfg.photoDir);
+    in
+    lib.mkIf cfg.enable {
+      assertions = [
+        {
+          assertion = isCanonicalAbsPath;
+          message = "my.services.photo-frame.photoDir must be a canonical absolute path without '.' or '..' segments.";
+        }
+        {
+          # ProtectHome hides these from the service.
+          assertion =
+            !lib.any (p: normPhotoDir == p || lib.hasPrefix "${p}/" normPhotoDir) [
+              "/home"
+              "/root"
+              "/run/user"
+            ];
+          message = "my.services.photo-frame.photoDir must not be under /home, /root or /run/user.";
+        }
+      ];
 
-    systemd.services.photo-frame = {
-      description = "Photo-frame server for wall panels";
-      wantedBy = [ "multi-user.target" ];
-      after = [ "network.target" ];
-      environment = {
-        PHOTO_DIR = cfg.photoDir;
-        LISTEN_PORT = toString cfg.port;
+      systemd.services.photo-frame = {
+        description = "Photo-frame server for wall panels";
+        wantedBy = [ "multi-user.target" ];
+        after = [ "network.target" ];
+        environment = {
+          PHOTO_DIR = cfg.photoDir;
+          LISTEN_PORT = toString cfg.port;
+        };
+        serviceConfig = {
+          ExecStart = "${python.interpreter} ${./photo_frame.py}";
+          DynamicUser = true;
+          SupplementaryGroups = cfg.supplementaryGroups;
+          ReadOnlyPaths = [ cfg.photoDir ];
+          Restart = "on-failure";
+          ProtectSystem = "strict";
+          ProtectHome = true;
+          PrivateTmp = true;
+          NoNewPrivileges = true;
+          MemoryMax = "512M";
+        };
       };
-      serviceConfig = {
-        ExecStart = "${python.interpreter} ${./photo_frame.py}";
-        DynamicUser = true;
-        SupplementaryGroups = cfg.supplementaryGroups;
-        ReadOnlyPaths = [ cfg.photoDir ];
-        Restart = "on-failure";
-        ProtectSystem = "strict";
-        ProtectHome = true;
-        PrivateTmp = true;
-        NoNewPrivileges = true;
-        MemoryMax = "512M";
+
+      networking.firewall.interfaces = lib.genAttrs cfg.openFirewallOn (_: {
+        allowedTCPPorts = [ cfg.port ];
+      });
+
+      my.backup.items.photo-frame = lib.mkIf cfg.backup {
+        tier = "bulk";
+        paths = [ cfg.photoDir ];
       };
     };
-
-    networking.firewall.interfaces = lib.genAttrs cfg.openFirewallOn (_: {
-      allowedTCPPorts = [ cfg.port ];
-    });
-
-    my.backup.items.photo-frame = lib.mkIf cfg.backup {
-      tier = "bulk";
-      paths = [ cfg.photoDir ];
-    };
-  };
 }

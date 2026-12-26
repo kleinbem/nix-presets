@@ -45,10 +45,15 @@ CURRENT_HASH=$(grep -oP 'hash = "\K[^"]+' "$PKG" | head -1)
 
 ORIG_PKG=$(mktemp)
 VERIFIED=0
+PATCHED_SHA=""
 cp "$PKG" "$ORIG_PKG"
 cleanup() {
   if [[ $VERIFIED -eq 0 && -f $ORIG_PKG ]]; then
-    cp "$ORIG_PKG" "$PKG"
+    if [[ -z $PATCHED_SHA ]] || [[ $(sha256sum "$PKG" | awk '{print $1}') == "$PATCHED_SHA" ]]; then
+      cp "$ORIG_PKG" "$PKG"
+    else
+      log "Skipping rollback of $PKG: file was modified externally during verification."
+    fi
   fi
   rm -f "$ORIG_PKG"
 }
@@ -57,6 +62,7 @@ trap cleanup EXIT
 sed -i "s/rev = \"${CURRENT_REV}\"/rev = \"${LATEST_REV}\"/" "$PKG"
 sed -i "s|hash = \"${CURRENT_HASH}\"|hash = \"${NEW_HASH}\"|" "$PKG"
 sed -i "s/version = \"${CURRENT}\"/version = \"${LATEST}\"/" "$PKG"
+PATCHED_SHA=$(sha256sum "$PKG" | awk '{print $1}')
 
 # ── 4. Verify ────────────────────────────────────────────────────────────────
 # Build the flake's package (same file and pinned nixpkgs as CI), so the check

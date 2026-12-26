@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import json
 import os
+import socket
 import sys
 import subprocess
 import time
@@ -32,8 +33,11 @@ class AtlasEngine:
         flake_root: str = DEFAULT_FLAKE_ROOT,
         host: str = DEFAULT_HOST,
     ) -> None:
-        self.flake_root = flake_root
+        self.flake_root = os.path.abspath(os.path.normpath(flake_root))
         self.host = host
+
+    def is_local_host(self) -> bool:
+        return self.host == socket.gethostname().split(".", 1)[0]
 
     def nix_eval(self, expr: str) -> dict:
         """Evaluates a Nix expression against the host config."""
@@ -56,28 +60,29 @@ class AtlasEngine:
             return {"error": str(e)}
 
     def get_secret(self, key):
-        """Fetches a secret. First checks decrypted paths (avoiding YubiKey prompts), then falls back to SOPS."""
-        # 1. Check NixOS system-level sops path
-        sys_path = f"/run/secrets/{key}"
-        if os.path.exists(sys_path) and os.access(sys_path, os.R_OK):
-            try:
-                with open(sys_path, "r") as f:
-                    content = f.read().strip()
-                    if content:
-                        return content
-            except Exception as e:
-                log(f"Could not read {sys_path}: {e}", YELLOW)
+        """Fetches a secret. For the local host, checks decrypted paths first (avoiding YubiKey prompts), then falls back to SOPS."""
+        if self.is_local_host():
+            # 1. Check NixOS system-level sops path
+            sys_path = f"/run/secrets/{key}"
+            if os.path.exists(sys_path) and os.access(sys_path, os.R_OK):
+                try:
+                    with open(sys_path, "r") as f:
+                        content = f.read().strip()
+                        if content:
+                            return content
+                except Exception as e:
+                    log(f"Could not read {sys_path}: {e}", YELLOW)
 
-        # 2. Check Home Manager sops-nix path
-        user_path = os.path.expanduser(f"~/.config/sops-nix/secrets/{key}")
-        if os.path.exists(user_path) and os.access(user_path, os.R_OK):
-            try:
-                with open(user_path, "r") as f:
-                    content = f.read().strip()
-                    if content:
-                        return content
-            except Exception as e:
-                log(f"Could not read {user_path}: {e}", YELLOW)
+            # 2. Check Home Manager sops-nix path
+            user_path = os.path.expanduser(f"~/.config/sops-nix/secrets/{key}")
+            if os.path.exists(user_path) and os.access(user_path, os.R_OK):
+                try:
+                    with open(user_path, "r") as f:
+                        content = f.read().strip()
+                        if content:
+                            return content
+                except Exception as e:
+                    log(f"Could not read {user_path}: {e}", YELLOW)
 
         # 3. Fall back to the sops CLI against kleinbem-secrets. Keys are spread
         # over several files, so try each candidate until one has the key.
@@ -85,8 +90,8 @@ class AtlasEngine:
             os.path.dirname(self.flake_root), "kleinbem-secrets"
         )
         for rel_path in (
-            "nix/shared.yaml",
             f"nix/per-host/{self.host}.yaml",
+            "nix/shared.yaml",
             "infra/terraform.yaml",
         ):
             secrets_path = os.path.join(secrets_root, rel_path)
@@ -157,11 +162,17 @@ class GitHubAuth:
 
 # --- COMMANDS ---
 def cmd_status(engine: AtlasEngine):
-    log("Mapping system fleet state...")
+    log(f"Mapping system fleet state for {engine.host}...")
     containers = engine.nix_eval("my.containers")
+    local = engine.is_local_host()
+    if not local:
+        log(
+            f"Target host '{engine.host}' is not this machine; showing configured inventory only (skipping local systemd).",
+            YELLOW,
+        )
 
     print(
-        f"\n{BLUE}{BOLD}==================== SANCTUARY FLEET STATUS ===================={NC}"
+        f"\n{BLUE}{BOLD}==================== SANCTUARY FLEET STATUS ({engine.host}) ===================={NC}"
     )
     print(f"{'Container':<18} | {'Status':<10} | {'Profile':<12} | {'Endpoint':<20}")
     print(f"{'-' * 18}-+-{'-' * 10}-+-{'-' * 12}-+-{'-' * 20}")
@@ -174,14 +185,19 @@ def cmd_status(engine: AtlasEngine):
         if not isinstance(cfg, dict):
             continue
 
-        # Systemd Check
-        unit = f"container@{name}.service"
-        active = subprocess.run(
-            ["systemctl", "is-active", unit], capture_output=True, text=True
-        ).stdout.strip()
-
-        color = GREEN if active == "active" else NC
-        status = "RUNNING" if active == "active" else "Stopped"
+        if local:
+            # Systemd Check
+            unit = f"container@{name}.service"
+            active = subprocess.run(
+                ["systemctl", "is-active", unit], capture_output=True, text=True
+            ).stdout.strip()
+            color = GREEN if active == "active" else NC
+            status = "RUNNING" if active == "active" else "Stopped"
+            endpoint = f"https://{name}.local" if active == "active" else "---"
+        else:
+            color = YELLOW if cfg.get("enable", False) else NC
+            status = "CONFIGURED" if cfg.get("enable", False) else "Disabled"
+            endpoint = "---"
 
         # Logical Profile Mapping
         if name in ["ollama", "n8n", "agent-team"]:
@@ -191,7 +207,6 @@ def cmd_status(engine: AtlasEngine):
         else:
             tag = f"{NC}WORKLOAD{NC}"
 
-        endpoint = f"https://{name}.local" if active == "active" else "---"
         print(
             f"{color}{name:<18}{NC} | {color}{status:<10}{NC} | {tag:<21} | {endpoint}"
         )
@@ -217,6 +232,8 @@ def cmd_mcp_launch(engine: AtlasEngine, server: str, command: list[str]) -> int:
             env["BRAVE_API_KEY"] = key
 
     result = subprocess.run(command, env=env, check=False)
+    if result.returncode < 0:
+        return 128 + (-result.returncode)
     return result.returncode
 
 

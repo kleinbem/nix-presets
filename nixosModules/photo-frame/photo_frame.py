@@ -58,24 +58,51 @@ def _photos_locked() -> list[str]:
     return _files
 
 
-def _claim_next(tried: set[str]) -> tuple[str | None, int]:
-    """Atomically choose and reserve an untried photo not currently in flight."""
+def _shuffle(items: list[str]) -> list[str]:
+    """Fisher-Yates shuffle using CSPRNG so popping from the end is O(1)."""
+    for i in range(len(items) - 1, 0, -1):
+        j = secrets.randbelow(i + 1)
+        items[i], items[j] = items[j], items[i]
+    return items
+
+
+def _snapshot_candidates() -> tuple[list[str], list[str], int]:
+    """Snapshot the library once per request into shuffled fresh and stale pools."""
     with _lock:
         files = _photos_locked()
         total = len(files)
         if not files:
-            return None, 0
-        available = [f for f in files if f not in tried]
-        if not available:
-            return None, total
-        fresh = [f for f in available if not _in_flight[f] and f not in _recent_set]
-        if fresh:
-            choice = secrets.choice(fresh)
-        else:
-            stale = [f for f in available if not _in_flight[f]]
-            choice = secrets.choice(stale or available)
-        _in_flight[choice] += 1
-        return choice, total
+            return [], [], 0
+        fresh = [f for f in files if f not in _recent_set]
+        stale = [f for f in files if f in _recent_set]
+    return _shuffle(fresh), _shuffle(stale), total
+
+
+def _claim_from_pools(
+    fresh: list[str], stale: list[str], deferred: list[str]
+) -> str | None:
+    """Atomically reserve the next available photo from the shrinking pools."""
+    with _lock:
+        while fresh:
+            candidate = fresh.pop()
+            if candidate in _recent_set:
+                stale.append(candidate)
+                continue
+            if not _in_flight[candidate]:
+                _in_flight[candidate] += 1
+                return candidate
+            deferred.append(candidate)
+        while stale:
+            candidate = stale.pop()
+            if not _in_flight[candidate]:
+                _in_flight[candidate] += 1
+                return candidate
+            deferred.append(candidate)
+        if deferred:
+            candidate = deferred.pop()
+            _in_flight[candidate] += 1
+            return candidate
+        return None
 
 
 def _release(path: str, *, served: bool, total: int) -> None:
@@ -154,20 +181,18 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._send(400, b"bad size", "text/plain")
             return
-        tried: set[str] = set()
-        saw_any = False
+        fresh, stale, total = _snapshot_candidates()
+        if total == 0:
+            self._send(404, b"no photos", "text/plain")
+            return
+        deferred: list[str] = []
         while True:
             remaining = self._deadline_at - time.monotonic()
             if remaining <= 0:
                 return
-            path, total = _claim_next(tried)
-            if total == 0:
-                self._send(404, b"no photos", "text/plain")
-                return
-            saw_any = True
+            path = _claim_from_pools(fresh, stale, deferred)
             if path is None:
                 break
-            tried.add(path)
             if not _renders.acquire(timeout=min(15.0, remaining)):
                 _release(path, served=False, total=total)
                 if self._deadline_at - time.monotonic() <= 0:
@@ -191,7 +216,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             finally:
                 _release(path, served=served, total=total)
-        if saw_any and self._deadline_at - time.monotonic() > 0:
+        if self._deadline_at - time.monotonic() > 0:
             self._send(500, b"no readable photo", "text/plain")
 
     def _send(self, code: int, body: bytes, ctype: str) -> None:
