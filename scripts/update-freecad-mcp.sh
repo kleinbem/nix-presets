@@ -45,6 +45,7 @@ CURRENT_HASH=$(grep -oP 'hash = "\K[^"]+' "$PKG" | head -1)
 
 ORIG_PKG=$(mktemp)
 VERIFIED=0
+cp "$PKG" "$ORIG_PKG"
 cleanup() {
   if [[ $VERIFIED -eq 0 && -f $ORIG_PKG ]]; then
     cp "$ORIG_PKG" "$PKG"
@@ -52,7 +53,6 @@ cleanup() {
   rm -f "$ORIG_PKG"
 }
 trap cleanup EXIT
-cp "$PKG" "$ORIG_PKG"
 
 sed -i "s/rev = \"${CURRENT_REV}\"/rev = \"${LATEST_REV}\"/" "$PKG"
 sed -i "s|hash = \"${CURRENT_HASH}\"|hash = \"${NEW_HASH}\"|" "$PKG"

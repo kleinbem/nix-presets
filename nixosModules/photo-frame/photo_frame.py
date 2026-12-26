@@ -7,7 +7,7 @@ progressive), EXIF-rotated and cropped to fill the screen. GET /healthz -> ok.
 import collections
 import io
 import os
-import random
+import secrets
 import socket
 import stat
 import sys
@@ -70,10 +70,10 @@ def _claim_next(tried: set[str]) -> tuple[str | None, int]:
             return None, total
         fresh = [f for f in available if not _in_flight[f] and f not in _recent_set]
         if fresh:
-            choice = random.choice(fresh)
+            choice = secrets.choice(fresh)
         else:
             stale = [f for f in available if not _in_flight[f]]
-            choice = random.choice(stale or available)
+            choice = secrets.choice(stale or available)
         _in_flight[choice] += 1
         return choice, total
 
@@ -174,23 +174,23 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._send(503, b"busy", "text/plain")
                 return
-            try:
-                body = _render(path, w, h)
-            except (OSError, ValueError, Image.DecompressionBombError) as err:
-                self.log_message("skipping %s: %s", path, err)
-                _release(path, served=False, total=total)
-                continue
-            finally:
-                _renders.release()
             served = False
             try:
-                self._send(200, body, "image/jpeg")
-                served = True
-            except OSError:
-                pass
+                try:
+                    body = _render(path, w, h)
+                except (OSError, ValueError, Image.DecompressionBombError) as err:
+                    self.log_message("skipping %s: %s", path, err)
+                    continue
+                finally:
+                    _renders.release()
+                try:
+                    self._send(200, body, "image/jpeg")
+                    served = True
+                except OSError:
+                    pass
+                return
             finally:
                 _release(path, served=served, total=total)
-            return
         if saw_any and self._deadline_at - time.monotonic() > 0:
             self._send(500, b"no readable photo", "text/plain")
 

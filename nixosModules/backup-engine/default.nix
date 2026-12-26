@@ -207,7 +207,8 @@ let
     in
     lib.concatStrings (map escapeChar (lib.stringToCharacters pat));
 
-  excludeMatchesPath = pat: p: builtins.match "${globToRegex pat}(/.*)?" p != null;
+  excludeMatchesPath =
+    pat: p: builtins.match "${globToRegex pat}(/.*)?" p != null || lib.hasPrefix "${p}/" pat;
 
   tierExcludeConflicts =
     tierItems:
@@ -240,12 +241,17 @@ let
       set -euo pipefail
       exec 9>/run/backup-dump.lock
       ${pkgs.util-linux}/bin/flock 9
+      rc=0
       for f in ${esc stateDir}/stopped-${esc tag}-*; do
         [ -f "$f" ] || continue
         mapfile -t units < "$f"
-        [ "''${#units[@]}" -eq 0 ] || ${systemctl} start "''${units[@]}"
-        ${pkgs.coreutils}/bin/rm -f "$f"
+        if [ "''${#units[@]}" -eq 0 ] || ${systemctl} start "''${units[@]}"; then
+          ${pkgs.coreutils}/bin/rm -f "$f"
+        else
+          rc=1
+        fi
       done
+      exit "$rc"
     '';
 
   mkDumpScript =
@@ -334,7 +340,7 @@ let
         ok_boot=""
         ok_cs=0
         read -r ok_boot ok_cs < "${stateDir}/$1.hb-ok" || true
-        if [ "$ok_boot" = "$boot_id" ] && [ "$fail_cs" -lt "$ok_cs" ]; then
+        if [ "$ok_boot" = "$boot_id" ] && [ -n "$ok_cs" ] && [ "$fail_cs" -lt "$ok_cs" ]; then
           echo "heartbeat: ignoring stale failure for $1 (fail=$fail_cs < ok=$ok_cs)" >&2
           exit 0
         fi
