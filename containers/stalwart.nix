@@ -191,9 +191,16 @@ in
                 };
               };
 
-              # Keep Stalwart's default session.auth.mechanisms (PLAIN/LOGIN
-              # only after STARTTLS / is_tls) so credentials never travel in
-              # plaintext on port 587.
+              # Confine SMTP AUTH to PLAIN and only after STARTTLS (is_tls),
+              # blocking both plaintext passwords and unencrypted bearer auth.
+              session.auth.mechanisms = [
+                {
+                  "if" = "is_tls";
+                  "then" = "'[plain]'";
+                }
+                { "else" = "'[]'"; }
+              ];
+
               authentication.fallback-admin = lib.mkIf hasAdmin {
                 user = "admin";
                 secret = "%{file:/run/credentials/stalwart.service/admin_secret}%";

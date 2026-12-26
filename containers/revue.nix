@@ -377,7 +377,7 @@ in
                         if [ -e "$dir" ]; then
                           # Atomic swap (renameat2 RENAME_EXCHANGE): never a window
                           # without a checkout, and an interruption cannot lose $dir.
-                          mv --exchange "$staging" "$dir"
+                          mv -T --exchange "$staging" "$dir"
                           rm -rf "$staging" || rc=1
                         else
                           mv "$staging" "$dir"

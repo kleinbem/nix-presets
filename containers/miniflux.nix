@@ -59,8 +59,10 @@ in
       default = null;
       description = "Host path to environment file containing ADMIN_USERNAME and ADMIN_PASSWORD.";
     };
-    # Miniflux does not support replacing its built-in OIDC scopes.
-    oidc = (builtins.removeAttrs oidcOpts.oidc [ "scopes" ]) // {
+    oidc = oidcOpts.oidc // {
+      scopes = oidcOpts.oidc.scopes // {
+        description = "Deprecated no-op: Miniflux uses its built-in OIDC scopes and ignores this option.";
+      };
       clientSecretFile = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
@@ -138,6 +140,16 @@ in
         };
       })
       {
+        warnings =
+          lib.optional
+            (
+              cfg.oidc.scopes != [
+                "openid"
+                "email"
+                "profile"
+              ]
+            )
+            "my.containers.miniflux.oidc.scopes is deprecated and ignored by Miniflux (Miniflux uses its built-in OIDC scopes).";
         assertions = [
           {
             assertion = !cfg.oidc.enable || cfg.oidc.clientSecretFile != null;

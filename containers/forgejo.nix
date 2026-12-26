@@ -372,9 +372,20 @@ in
                       while IFS= read -r name; do
                         [ -n "$name" ] || continue
                         url="${mirrorCfg.cloneBase}/$owner/$name.git"
-                        code=$(fj -o "$repo_body" -w '%{http_code}' "$api/repos/$owner/$name" || true)
+                        curl_rc=0
+                        code=$(fj -o "$repo_body" -w '%{http_code}' "$api/repos/$owner/$name") || curl_rc=$?
+                        if [ "$curl_rc" -ne 0 ]; then
+                          echo "$api/repos/$owner/$name: curl failed (exit $curl_rc, HTTP $code)" >&2
+                          failed=1
+                          continue
+                        fi
                         case $code in
                           200)
+                            if ! jq -e 'type == "object"' "$repo_body" >/dev/null; then
+                              echo "$api/repos/$owner/$name: invalid JSON response" >&2
+                              failed=1
+                              continue
+                            fi
                             if ! jq -e --arg url "$url" '(.mirror == true) and (.original_url == $url)' "$repo_body" >/dev/null; then
                               echo "skipping $owner/$name: existing repo is not a pull mirror of $url" >&2
                               continue

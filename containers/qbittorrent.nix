@@ -67,13 +67,17 @@ in
           systemd.tmpfiles.rules = [ "d /data/downloads 0755 qbittorrent qbittorrent - -" ];
           systemd.services.qbittorrent = {
             # Seed DefaultSavePath on fresh profiles without using serverConfig,
-            # which would overwrite WebUI changes on every restart.
+            # which would overwrite WebUI changes on every restart. Also seed
+            # QueueingSystemEnabled=false so qBittorrent keeps its fresh-profile
+            # queueing default instead of falling back to legacy defaults.
             preStart = ''
               conf="/var/lib/qBittorrent/qBittorrent/config/qBittorrent.conf"
               if [ ! -e "$conf" ]; then
                 mkdir -p "$(dirname "$conf")"
-                umask 077
-                printf '[BitTorrent]\nSession\\DefaultSavePath=/data/downloads\n' > "$conf"
+                (
+                  umask 077
+                  printf '[BitTorrent]\nSession\\DefaultSavePath=/data/downloads\nSession\\QueueingSystemEnabled=false\n' > "$conf"
+                )
               fi
             '';
             serviceConfig = {
