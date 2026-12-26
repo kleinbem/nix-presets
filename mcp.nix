@@ -8,6 +8,23 @@
 {
   options.modules.mcp = {
     enable = lib.mkEnableOption "MCP Servers for AI Tools";
+    projectDir = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = "${config.home.homeDirectory}/Develop/github.com/kleinbem/nix";
+      description = "Optional project directory where `.mcp.json` and `.claude/settings.local.json` are synced. Skipped when null or missing.";
+    };
+    workspaceAtlas = {
+      enable = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Enable the workspace-atlas MCP server.";
+      };
+      scriptPath = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = "${config.home.homeDirectory}/Develop/github.com/kleinbem/nix/tools/workspace-mcp.py";
+        description = "Path to workspace-mcp.py. Set null (or disable workspaceAtlas) on hosts without this checkout.";
+      };
+    };
     bambu = {
       enable = lib.mkOption {
         type = lib.types.bool;
@@ -24,10 +41,10 @@
         default = "";
         description = "Bambu Lab Printer Serial Number";
       };
-      accessCode = lib.mkOption {
+      accessCodeFile = lib.mkOption {
         type = lib.types.str;
-        default = "";
-        description = "Bambu Lab Printer LAN Access Code";
+        default = "/run/secrets/bambu_access_code";
+        description = "Runtime secret file containing the Bambu Lab Printer LAN Access Code (never embedded in the Nix store).";
       };
     };
     blender = {
@@ -102,6 +119,11 @@
         type = lib.types.bool;
         default = true;
         description = "Enable MCP knowledge graph memory server";
+      };
+      filePath = lib.mkOption {
+        type = lib.types.str;
+        default = "${config.xdg.dataHome}/mcp-memory/memory.jsonl";
+        description = "Absolute writable path for the MCP memory server's JSONL store (MEMORY_FILE_PATH).";
       };
     };
     sequentialThinking = {
@@ -224,151 +246,170 @@
 
       # One table for every client: the activation below copies it as
       # mcp_config.json, modules.mcp.servers exposes it for the rest.
-      servers = {
-        workspace-atlas = {
-          command = "${pythonWithMcp}/bin/python3";
-          args = [
-            "-u"
-            "${config.home.homeDirectory}/Develop/github.com/kleinbem/nix/tools/workspace-mcp.py"
-          ];
-        };
-      }
-      // (lib.optionalAttrs config.modules.mcp.github.enable {
-        github = {
-          command = "atlas";
-          args = [
-            "mcp"
-            "launch"
-            "github"
-            (lib.getExe pkgs.github-mcp-server)
-            "stdio"
-          ];
-        };
-      })
-      // (lib.optionalAttrs config.modules.mcp.filesystem.enable {
-        filesystem = {
-          command = lib.getExe pkgs.mcp-server-filesystem;
-          args = [ "${config.home.homeDirectory}/Develop" ];
-        };
-      })
-      // (lib.optionalAttrs config.modules.mcp.memory.enable {
-        memory = {
-          command = lib.getExe pkgs.mcp-server-memory;
-          args = [ ];
-        };
-      })
-      // (lib.optionalAttrs config.modules.mcp.sequentialThinking.enable {
-        "sequential-thinking" = {
-          command = lib.getExe pkgs.mcp-server-sequential-thinking;
-          args = [ ];
-        };
-      })
-      // (lib.optionalAttrs config.modules.mcp.freecad.enable {
-        freecad = {
-          command = lib.getExe freecadMcpPkg;
-          args = [ ];
-        };
-      })
-      // (lib.optionalAttrs config.modules.mcp.bambu.enable {
-        bambu-printer = {
-          command = "${pkgs.nodejs_22}/bin/npx";
-          args = [
-            "-y"
-            "@griches/bambu-mcp"
-          ];
-          env = {
-            BAMBU_PRINTER_IP = config.modules.mcp.bambu.printerIp;
-            BAMBU_SERIAL = config.modules.mcp.bambu.serialNumber;
-            BAMBU_ACCESS_CODE = config.modules.mcp.bambu.accessCode;
+      servers =
+        (lib.optionalAttrs
+          (config.modules.mcp.workspaceAtlas.enable && config.modules.mcp.workspaceAtlas.scriptPath != null)
+          {
+            workspace-atlas = {
+              command = "${pythonWithMcp}/bin/python3";
+              args = [
+                "-u"
+                config.modules.mcp.workspaceAtlas.scriptPath
+              ];
+            };
+          }
+        )
+        // (lib.optionalAttrs config.modules.mcp.github.enable {
+          github = {
+            command = "atlas";
+            args = [
+              "mcp"
+              "launch"
+              "github"
+              (lib.getExe pkgs.github-mcp-server)
+              "stdio"
+            ];
           };
-        };
-      })
-      // (lib.optionalAttrs config.modules.mcp.blender.enable {
-        blender = {
-          command = "${pkgs.nodejs_22}/bin/npx";
-          args = [
-            "-y"
-            "blender-mcp"
-          ];
-        };
-      })
-      // (lib.optionalAttrs config.modules.mcp.gimp.enable {
-        gimp = {
-          command = lib.getExe gimp3McpPkg;
-          args = [ ];
-        };
-      })
-      // (lib.optionalAttrs config.modules.mcp.openscad.enable {
-        openscad = {
-          command = "${pkgs.nodejs_22}/bin/npx";
-          args = [
-            "-y"
-            "openscad-mcp-server"
-          ];
-        };
-      })
-      // (lib.optionalAttrs config.modules.mcp.svelte.enable {
-        svelte = {
-          command = "${pkgs.nodejs_22}/bin/npx";
-          args = [
-            "-y"
-            "@sveltejs/mcp"
-          ];
-        };
-      })
-      // (lib.optionalAttrs config.modules.mcp.homeAssistant.enable {
-        home-assistant = {
-          command = lib.getExe (
-            pkgs.writeShellApplication {
-              name = "home-assistant-mcp";
-              runtimeInputs = [ pkgs.mcp-proxy ];
-              text = ''
-                url_file=${lib.escapeShellArg config.modules.mcp.homeAssistant.urlFile}
-                if [ ! -r "$url_file" ]; then
-                  echo "home-assistant-mcp: $url_file missing or unreadable — add ha_mcp_url to the host's sops file" >&2
-                  exit 1
-                fi
-                exec mcp-proxy --transport streamablehttp "$(tr -d '\n' < "$url_file")"
-              '';
-            }
-          );
-          args = [ ];
-        };
-      })
-      // (lib.optionalAttrs config.modules.mcp.hindsight.enable {
-        hindsight = {
-          command = lib.getExe (
-            pkgs.writeShellApplication {
-              name = "hindsight-mcp";
-              runtimeInputs = [ pkgs.mcp-proxy ];
-              text = with config.modules.mcp.hindsight; ''
-                token_file=${lib.escapeShellArg tokenFile}
-                if [ ! -r "$token_file" ]; then
-                  echo "hindsight-mcp: $token_file missing or unreadable — the host needs hindsight_api_key from kleinbem-secrets" >&2
-                  exit 1
-                fi
-                # The env var keeps the key out of argv.
-                API_ACCESS_TOKEN="$(tr -d '\n' < "$token_file")"
-                export API_ACCESS_TOKEN
-                exec mcp-proxy --transport streamablehttp ${lib.escapeShellArg "${url}/mcp/${bank}/"}
-              '';
-            }
-          );
-          args = [ ];
-        };
-      })
-      // (lib.optionalAttrs config.modules.mcp.buzz.enable {
-        buzz = {
-          command = lib.getExe pkgs.buzz-dev-mcp;
-          args = [ ];
-        };
-      })
-      // (lib.optionalAttrs config.modules.mcp.agentTaskQueue.enable {
-        agent-task-queue = {
-          command = lib.getExe pkgs.agent-task-queue;
-          args = [ ];
-        };
-      });
+        })
+        // (lib.optionalAttrs config.modules.mcp.filesystem.enable {
+          filesystem = {
+            command = lib.getExe pkgs.mcp-server-filesystem;
+            args = [ "${config.home.homeDirectory}/Develop" ];
+          };
+        })
+        // (lib.optionalAttrs config.modules.mcp.memory.enable {
+          memory = {
+            command = lib.getExe pkgs.mcp-server-memory;
+            args = [ ];
+            env = {
+              MEMORY_FILE_PATH = config.modules.mcp.memory.filePath;
+            };
+          };
+        })
+        // (lib.optionalAttrs config.modules.mcp.sequentialThinking.enable {
+          "sequential-thinking" = {
+            command = lib.getExe pkgs.mcp-server-sequential-thinking;
+            args = [ ];
+          };
+        })
+        // (lib.optionalAttrs config.modules.mcp.freecad.enable {
+          freecad = {
+            command = lib.getExe freecadMcpPkg;
+            args = [ ];
+          };
+        })
+        // (lib.optionalAttrs config.modules.mcp.bambu.enable {
+          bambu-printer = {
+            command = lib.getExe (
+              pkgs.writeShellApplication {
+                name = "bambu-mcp";
+                runtimeInputs = [
+                  pkgs.coreutils
+                  pkgs.nodejs_22
+                ];
+                text = with config.modules.mcp.bambu; ''
+                  code_file=${lib.escapeShellArg accessCodeFile}
+                  if [ ! -r "$code_file" ]; then
+                    echo "bambu-mcp: $code_file missing or unreadable" >&2
+                    exit 1
+                  fi
+                  BAMBU_PRINTER_IP=${lib.escapeShellArg printerIp}
+                  BAMBU_SERIAL=${lib.escapeShellArg serialNumber}
+                  BAMBU_ACCESS_CODE="$(tr -d '\n' < "$code_file")"
+                  export BAMBU_PRINTER_IP BAMBU_SERIAL BAMBU_ACCESS_CODE
+                  exec npx -y @griches/bambu-mcp
+                '';
+              }
+            );
+            args = [ ];
+          };
+        })
+        // (lib.optionalAttrs config.modules.mcp.blender.enable {
+          blender = {
+            command = "${pkgs.nodejs_22}/bin/npx";
+            args = [
+              "-y"
+              "blender-mcp"
+            ];
+          };
+        })
+        // (lib.optionalAttrs config.modules.mcp.gimp.enable {
+          gimp = {
+            command = lib.getExe gimp3McpPkg;
+            args = [ ];
+          };
+        })
+        // (lib.optionalAttrs config.modules.mcp.openscad.enable {
+          openscad = {
+            command = "${pkgs.nodejs_22}/bin/npx";
+            args = [
+              "-y"
+              "openscad-mcp-server"
+            ];
+          };
+        })
+        // (lib.optionalAttrs config.modules.mcp.svelte.enable {
+          svelte = {
+            command = "${pkgs.nodejs_22}/bin/npx";
+            args = [
+              "-y"
+              "@sveltejs/mcp"
+            ];
+          };
+        })
+        // (lib.optionalAttrs config.modules.mcp.homeAssistant.enable {
+          home-assistant = {
+            command = lib.getExe (
+              pkgs.writeShellApplication {
+                name = "home-assistant-mcp";
+                runtimeInputs = [ pkgs.mcp-proxy ];
+                text = ''
+                  url_file=${lib.escapeShellArg config.modules.mcp.homeAssistant.urlFile}
+                  if [ ! -r "$url_file" ]; then
+                    echo "home-assistant-mcp: $url_file missing or unreadable — add ha_mcp_url to the host's sops file" >&2
+                    exit 1
+                  fi
+                  exec mcp-proxy --transport streamablehttp "$(tr -d '\n' < "$url_file")"
+                '';
+              }
+            );
+            args = [ ];
+          };
+        })
+        // (lib.optionalAttrs config.modules.mcp.hindsight.enable {
+          hindsight = {
+            command = lib.getExe (
+              pkgs.writeShellApplication {
+                name = "hindsight-mcp";
+                runtimeInputs = [ pkgs.mcp-proxy ];
+                text = with config.modules.mcp.hindsight; ''
+                  token_file=${lib.escapeShellArg tokenFile}
+                  if [ ! -r "$token_file" ]; then
+                    echo "hindsight-mcp: $token_file missing or unreadable — the host needs hindsight_api_key from kleinbem-secrets" >&2
+                    exit 1
+                  fi
+                  # The env var keeps the key out of argv.
+                  API_ACCESS_TOKEN="$(tr -d '\n' < "$token_file")"
+                  export API_ACCESS_TOKEN
+                  exec mcp-proxy --transport streamablehttp ${lib.escapeShellArg "${url}/mcp/${bank}/"}
+                '';
+              }
+            );
+            args = [ ];
+          };
+        })
+        // (lib.optionalAttrs config.modules.mcp.buzz.enable {
+          buzz = {
+            command = lib.getExe pkgs.buzz-dev-mcp;
+            args = [ ];
+          };
+        })
+        // (lib.optionalAttrs config.modules.mcp.agentTaskQueue.enable {
+          agent-task-queue = {
+            command = lib.getExe pkgs.agent-task-queue;
+            args = [ ];
+          };
+        });
     in
     {
       modules.mcp.servers = servers;
@@ -448,67 +489,79 @@
               '')
             ];
             mcpNames = builtins.toJSON (lib.attrNames config.modules.mcp.servers);
-            claudeLocal = "${config.home.homeDirectory}/Develop/github.com/kleinbem/nix/.claude/settings.local.json";
+            projectDir = config.modules.mcp.projectDir;
           in
           lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-            mkdir -p "${config.home.homeDirectory}/.gemini/antigravity"
-            mkdir -p "${config.home.homeDirectory}/.gemini/antigravity-ide"
-            mkdir -p "${config.home.homeDirectory}/.gemini/config"
-            mkdir -p "${config.home.homeDirectory}/.config/Claude"
-            mkdir -p "${config.home.homeDirectory}/.antigravity-ide/User/globalStorage/rooveterinaryinc.roo-cline/settings"
-            mkdir -p "${config.home.homeDirectory}/.config/antigravity/data/User/globalStorage/rooveterinaryinc.roo-cline/settings"
-            mkdir -p "${config.home.homeDirectory}/.config/cursor/data/User/globalStorage/rooveterinaryinc.roo-cline/settings"
-            mkdir -p "${config.home.homeDirectory}/.config/windsurf/data/User/globalStorage/rooveterinaryinc.roo-cline/settings"
+            if [ -n "''${DRY_RUN:-}" ]; then
+              verboseEcho "DRY_RUN: skipping MCP client configuration writes"
+            else
+              ${lib.optionalString config.modules.mcp.memory.enable ''
+                mkdir -p "$(dirname ${lib.escapeShellArg config.modules.mcp.memory.filePath})"
+              ''}
+              mkdir -p "${config.home.homeDirectory}/.gemini/antigravity"
+              mkdir -p "${config.home.homeDirectory}/.gemini/antigravity-ide"
+              mkdir -p "${config.home.homeDirectory}/.gemini/config"
+              mkdir -p "${config.home.homeDirectory}/.config/Claude"
+              mkdir -p "${config.home.homeDirectory}/.antigravity-ide/User/globalStorage/rooveterinaryinc.roo-cline/settings"
+              mkdir -p "${config.home.homeDirectory}/.config/antigravity/data/User/globalStorage/rooveterinaryinc.roo-cline/settings"
+              mkdir -p "${config.home.homeDirectory}/.config/cursor/data/User/globalStorage/rooveterinaryinc.roo-cline/settings"
+              mkdir -p "${config.home.homeDirectory}/.config/windsurf/data/User/globalStorage/rooveterinaryinc.roo-cline/settings"
 
-            (
-              umask 077
-              agJson=$(mktemp)
-              trap 'rm -f "$agJson" "$agJson.new"' EXIT
-              echo '{"mcpServers":{}}' > "$agJson"
-              ${antigravityRemote}
-              for dir in antigravity antigravity-ide config; do
-                # Staged next to the target so the mv is atomic for running sessions.
-                target="${config.home.homeDirectory}/.gemini/$dir/mcp_config.json"
-                install -m 600 "$agJson" "$target.tmp"
-                mv -f "$target.tmp" "$target"
-              done
-            )
+              (
+                umask 077
+                agJson=$(mktemp)
+                trap 'rm -f "$agJson" "$agJson.new"' EXIT
+                echo '{"mcpServers":{}}' > "$agJson"
+                ${antigravityRemote}
+                for dir in antigravity antigravity-ide config; do
+                  # Staged next to the target so the mv is atomic for running sessions.
+                  target="${config.home.homeDirectory}/.gemini/$dir/mcp_config.json"
+                  install -m 600 "$agJson" "$target.tmp"
+                  mv -f "$target.tmp" "$target"
+                done
+              )
 
-            # Remove dangling symlink if sops previously owned it
-            rm -f "${config.home.homeDirectory}/.config/Claude/claude_desktop_config.json"
-            cp -f "${mcpJson}" "${config.home.homeDirectory}/.config/Claude/claude_desktop_config.json"
-            chmod 644 "${config.home.homeDirectory}/.config/Claude/claude_desktop_config.json"
+              # Remove dangling symlink if sops previously owned it
+              rm -f "${config.home.homeDirectory}/.config/Claude/claude_desktop_config.json"
+              cp -f "${mcpJson}" "${config.home.homeDirectory}/.config/Claude/claude_desktop_config.json"
+              chmod 644 "${config.home.homeDirectory}/.config/Claude/claude_desktop_config.json"
 
-            cp -f "${mcpJsonOff}" "${config.home.homeDirectory}/.antigravity-ide/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
-            chmod 644 "${config.home.homeDirectory}/.antigravity-ide/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
+              cp -f "${mcpJsonOff}" "${config.home.homeDirectory}/.antigravity-ide/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
+              chmod 644 "${config.home.homeDirectory}/.antigravity-ide/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
 
-            cp -f "${mcpJsonOff}" "${config.home.homeDirectory}/.config/antigravity/data/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
-            chmod 644 "${config.home.homeDirectory}/.config/antigravity/data/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
+              cp -f "${mcpJsonOff}" "${config.home.homeDirectory}/.config/antigravity/data/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
+              chmod 644 "${config.home.homeDirectory}/.config/antigravity/data/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
 
-            cp -f "${mcpJsonOff}" "${config.home.homeDirectory}/.config/cursor/data/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
-            chmod 644 "${config.home.homeDirectory}/.config/cursor/data/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
+              cp -f "${mcpJsonOff}" "${config.home.homeDirectory}/.config/cursor/data/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
+              chmod 644 "${config.home.homeDirectory}/.config/cursor/data/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
 
-            cp -f "${mcpJsonOff}" "${config.home.homeDirectory}/.config/windsurf/data/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
-            chmod 644 "${config.home.homeDirectory}/.config/windsurf/data/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
+              cp -f "${mcpJsonOff}" "${config.home.homeDirectory}/.config/windsurf/data/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
+              chmod 644 "${config.home.homeDirectory}/.config/windsurf/data/User/globalStorage/rooveterinaryinc.roo-cline/settings/cline_mcp_settings.json"
 
-            cp -f "${mcpJson}" "${config.home.homeDirectory}/Develop/github.com/kleinbem/nix/.mcp.json"
-            chmod 644 "${config.home.homeDirectory}/Develop/github.com/kleinbem/nix/.mcp.json"
+              ${lib.optionalString (projectDir != null) ''
+                projectDir=${lib.escapeShellArg projectDir}
+                if [ -d "$projectDir" ]; then
+                  cp -f "${mcpJson}" "$projectDir/.mcp.json"
+                  chmod 644 "$projectDir/.mcp.json"
 
-            # Claude Code: every .mcp.json server not yet approved or refused
-            # starts refused; /mcp turns one on and that choice is kept.
-            claudeLocal=${lib.escapeShellArg claudeLocal}
-            current='{}'
-            if [ -s "$claudeLocal" ] && ${pkgs.jq}/bin/jq -e 'type == "object"' "$claudeLocal" >/dev/null 2>&1; then
-              current=$(cat "$claudeLocal")
+                  # Claude Code: every .mcp.json server not yet approved or refused
+                  # starts refused; /mcp turns one on and that choice is kept.
+                  claudeLocal="$projectDir/.claude/settings.local.json"
+                  current='{}'
+                  if [ -s "$claudeLocal" ] && ${pkgs.jq}/bin/jq -e 'type == "object"' "$claudeLocal" >/dev/null 2>&1; then
+                    current=$(cat "$claudeLocal")
+                  fi
+                  tmp=$(mktemp)
+                  echo "$current" | ${pkgs.jq}/bin/jq --argjson names ${lib.escapeShellArg mcpNames} '
+                    (.enabledMcpjsonServers // []) as $on
+                    | (.disabledMcpjsonServers // []) as $off
+                    | .disabledMcpjsonServers = $off + ($names - $on - $off)
+                  ' > "$tmp"
+                  install -Dm644 "$tmp" "$claudeLocal"
+                  rm -f "$tmp"
+                fi
+              ''}
             fi
-            tmp=$(mktemp)
-            echo "$current" | ${pkgs.jq}/bin/jq --argjson names ${lib.escapeShellArg mcpNames} '
-              (.enabledMcpjsonServers // []) as $on
-              | (.disabledMcpjsonServers // []) as $off
-              | .disabledMcpjsonServers = $off + ($names - $on - $off)
-            ' > "$tmp"
-            install -Dm644 "$tmp" "$claudeLocal"
-            rm -f "$tmp"
           '';
       };
     }

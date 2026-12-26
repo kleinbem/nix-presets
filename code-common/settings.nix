@@ -66,9 +66,10 @@
       };
     };
 
-    # --- Marketplace Fix (CRITICAL) ---
-    # Forces Windsurf, Cursor, and Antigravity to use the official VS Code Marketplace
-    # instead of their proprietary ones, ensuring our Nix extensions load correctly.
+    # --- Marketplace Configuration ---
+    # Point Windsurf, Cursor, and Antigravity at the official VS Code Marketplace
+    # instead of their proprietary galleries so our Nix extensions load correctly.
+    # no-link: intentional editor preference (forks default to non-MS galleries by design).
     "windsurf.marketplaceExtensionGalleryServiceURL" =
       "https://marketplace.visualstudio.com/_apis/public/gallery";
     "windsurf.marketplaceGalleryItemURL" = "https://marketplace.visualstudio.com/items";

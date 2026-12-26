@@ -31,9 +31,18 @@ in
         RemainAfterExit = true;
       };
       script = ''
-        export HOME=/root
-        mkdir -p /root/.config/attic
-        ${pkgs.attic-client}/bin/attic login kleinbem https://cache.kleinbem.dev $(cat ${cfg.tokenFile})
+        set -euo pipefail
+        umask 077
+        ${pkgs.coreutils}/bin/mkdir -p /root/.config/attic
+        # Write config.toml directly so the push token never appears in process argv.
+        token=$(${pkgs.coreutils}/bin/tr -d '[:space:]' < ${lib.escapeShellArg cfg.tokenFile})
+        token=''${token//\\/\\\\}
+        token=''${token//\"/\\\"}
+        tmp=$(${pkgs.coreutils}/bin/mktemp /root/.config/attic/config.toml.XXXXXX)
+        trap '${pkgs.coreutils}/bin/rm -f "$tmp"' EXIT
+        printf 'default-server = "kleinbem"\n\n[servers.kleinbem]\nendpoint = "https://cache.kleinbem.dev/"\ntoken = "%s"\n' "$token" > "$tmp"
+        ${pkgs.coreutils}/bin/chmod 600 "$tmp"
+        ${pkgs.coreutils}/bin/mv -f "$tmp" /root/.config/attic/config.toml
       '';
     };
 

@@ -70,6 +70,7 @@ let
       pkgs.curl
       pkgs.herdr
       pkgs.jq
+      pkgs.util-linux
     ];
     text = ''
       topic=$(cat ${lib.escapeShellArg (toString cfg.ntfy.topicFile)} 2>/dev/null) || exit 0
@@ -83,9 +84,12 @@ let
 
       # Remember the last status per pane: "idle" only means finished when
       # the agent was working before (not on startup or repeat reports).
+      # Serialize per pane so concurrent hook threads cannot interleave reads/writes.
       state_dir=''${HERDR_PLUGIN_STATE_DIR:-''${XDG_STATE_HOME:-$HOME/.local/state}/herdr-agent-notify}
       mkdir -p "$state_dir"
       state_file="$state_dir/''${pane//[^A-Za-z0-9_-]/_}"
+      exec 9>"$state_file.lock"
+      flock 9
       prev=$(cat "$state_file" 2>/dev/null || true)
       printf '%s\n' "$status" >"$state_file"
 
@@ -103,6 +107,7 @@ let
           ;;
         *) exit 0 ;;
       esac
+      exec 9>&-
 
       ws=$(jq -r '.result.pane.workspace_id // empty' <<<"$pane_json")
       label=$(herdr workspace get "$ws" 2>/dev/null | jq -r '.result.workspace.label // empty' || true)
@@ -191,7 +196,7 @@ let
         {
           key = "prefix+g";
           type = "popup";
-          command = "lazygit";
+          command = lib.getExe pkgs.lazygit;
           description = "run lazygit";
           width = "80%";
           height = "80%";
@@ -199,7 +204,7 @@ let
         {
           key = "prefix+j";
           type = "popup";
-          command = "jjui";
+          command = lib.getExe pkgs.jjui;
           description = "run jjui";
           width = "80%";
           height = "80%";
@@ -207,7 +212,7 @@ let
         {
           key = "prefix+l";
           type = "popup";
-          command = "jj log";
+          command = "${lib.getExe pkgs.jujutsu} log";
           description = "jj log";
           width = "80%";
           height = "80%";
@@ -215,7 +220,7 @@ let
         {
           key = "prefix+t";
           type = "popup";
-          command = "btop";
+          command = lib.getExe pkgs.btop;
           description = "system monitor";
           width = "80%";
           height = "80%";
@@ -223,7 +228,7 @@ let
         {
           key = "prefix+y";
           type = "popup";
-          command = "yazi";
+          command = lib.getExe pkgs.yazi;
           description = "file browser";
           width = "80%";
           height = "80%";
@@ -249,7 +254,7 @@ let
           type = "popup";
           # Absolute -f/-d so this works from a popup opened inside any
           # sibling repo, not just from the workspace root.
-          command = "just -f ${cfg.fleetRoot}/justfile -d ${cfg.fleetRoot}";
+          command = "${lib.getExe pkgs.just} -f ${cfg.fleetRoot}/justfile -d ${cfg.fleetRoot}";
           description = "kleinbem fleet hub";
           width = "80%";
           height = "80%";
@@ -288,107 +293,129 @@ in
     };
   };
 
-  config = lib.mkIf cfg.enable {
-    assertions = [
-      {
-        assertion = cfg.ntfy.tokenFile == null || lib.hasPrefix "https://" (toString cfg.ntfy.url);
-        message = "modules.herdr.ntfy.tokenFile is set, but ntfy.url is not https://: the bearer token would go out in clear text.";
-      }
-    ];
-
-    home = {
-      # Herdr — terminal-based multiplexer for running/attaching to multiple AI
-      # coding agent sessions in real PTYs (persistent, SSH-friendly, no Electron).
-      # https://herdr.dev
-      packages = [
-        pkgs.herdr
-
-        # Antigravity CLI (`agy`) from nix-packages' overlay, so the
-        # antigravity-cli integration installed below has something to launch.
-        pkgs.google-antigravity-cli
-
-        # Hermes Agent CLI for interactive panes (the gateway is my.containers.hermes).
-        inputs.hermes.packages.${pkgs.stdenv.hostPlatform.system}.default
-
-        # Native Zsh completion for Herdr CLI
-        (pkgs.runCommand "herdr-zsh-completion" { } ''
-          mkdir -p $out/share/zsh/site-functions
-          ${pkgs.herdr}/bin/herdr completion zsh > $out/share/zsh/site-functions/_herdr
-        '')
+  config = lib.mkMerge [
+    (lib.mkIf cfg.enable {
+      assertions = [
+        {
+          assertion = cfg.ntfy.tokenFile == null || lib.hasPrefix "https://" (toString cfg.ntfy.url);
+          message = "modules.herdr.ntfy.tokenFile is set, but ntfy.url is not https://: the bearer token would go out in clear text.";
+        }
       ];
 
-      shellAliases = {
-        # Unified alias matching the remote fleet client shortcut
-        agents = "herdr";
+      home = {
+        # Herdr — terminal-based multiplexer for running/attaching to multiple AI
+        # coding agent sessions in real PTYs (persistent, SSH-friendly, no Electron).
+        # https://herdr.dev
+        packages = [
+          pkgs.herdr
+
+          # Antigravity CLI (`agy`) from nix-packages' overlay, so the
+          # antigravity-cli integration installed below has something to launch.
+          pkgs.google-antigravity-cli
+
+          # Hermes Agent CLI for interactive panes (the gateway is my.containers.hermes).
+          inputs.hermes.packages.${pkgs.stdenv.hostPlatform.system}.default
+
+          # Native Zsh completion for Herdr CLI
+          (pkgs.runCommand "herdr-zsh-completion" { } ''
+            mkdir -p $out/share/zsh/site-functions
+            ${pkgs.herdr}/bin/herdr completion zsh > $out/share/zsh/site-functions/_herdr
+          '')
+        ];
+
+        shellAliases = {
+          # Unified alias matching the remote fleet client shortcut
+          agents = "herdr";
+        };
+
+        activation = {
+          # herdr writes runtime UI state (panel sort, onboarding flag) into its
+          # only config file, so a store symlink breaks it. Keep a writable copy
+          # and merge our declarative keys into it.
+          herdrConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+            configPath="${config.xdg.configHome}/herdr/config.toml"
+            if [ ! -e "$configPath" ]; then
+              run install -Dm644 ${herdrConfigFile} "$configPath"
+            elif [ -L "$configPath" ]; then
+              run rm -f "$configPath"
+              run install -Dm644 ${herdrConfigFile} "$configPath"
+            else
+              tmpConfig=$(mktemp --suffix=.toml)
+              ${pkgs.yq-go}/bin/yq eval-all -p toml -o toml 'select(fileIndex == 0) * select(fileIndex == 1)' "$configPath" "${herdrConfigFile}" > "$tmpConfig"
+              run install -m644 "$tmpConfig" "$configPath"
+              rm -f "$tmpConfig"
+            fi
+          '';
+
+          # The agent state hooks carry a version stamp that must match the binary,
+          # so reinstall them on every activation (idempotent). Also exports
+          # herdr's agent skill for Claude Code and Antigravity.
+          herdrIntegrations = lib.hm.dag.entryAfter [ "herdrConfig" ] ''
+            run ${pkgs.herdr}/bin/herdr integration install claude
+            run ${pkgs.herdr}/bin/herdr integration install opencode
+            run ${pkgs.herdr}/bin/herdr integration install antigravity-cli
+            run ${pkgs.herdr}/bin/herdr integration install hermes || true
+            run ${pkgs.herdr}/bin/herdr integration install cursor || true
+
+            # Export to a temp file first, so a failed export keeps the old skills.
+            skill=$(${pkgs.coreutils}/bin/mktemp)
+            if ${pkgs.herdr}/bin/herdr --skill >"$skill"; then
+              run ${pkgs.coreutils}/bin/install -Dm644 "$skill" "${config.home.homeDirectory}/.gemini/config/skills/herdr/SKILL.md"
+              run ${pkgs.coreutils}/bin/install -Dm644 "$skill" "${config.home.homeDirectory}/.claude/skills/herdr/SKILL.md"
+            else
+              warnEcho "herdr --skill failed; keeping the old skill files"
+            fi
+            rm -f "$skill"
+          '';
+        };
       };
 
-      activation = {
-        # herdr writes runtime UI state (panel sort, onboarding flag) into its
-        # only config file, so a store symlink breaks it. Keep a writable copy
-        # and merge our declarative keys into it.
-        herdrConfig = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-          configPath="${config.xdg.configHome}/herdr/config.toml"
-          if [ ! -e "$configPath" ]; then
-            run install -Dm644 ${herdrConfigFile} "$configPath"
-          elif [ -L "$configPath" ]; then
-            rm -f "$configPath"
-            run install -Dm644 ${herdrConfigFile} "$configPath"
-          else
-            tmpConfig=$(mktemp --suffix=.toml)
-            ${pkgs.yq-go}/bin/yq eval-all -p toml -o toml 'select(fileIndex == 0) * select(fileIndex == 1)' "$configPath" "${herdrConfigFile}" > "$tmpConfig"
-            run install -m644 "$tmpConfig" "$configPath"
-            rm -f "$tmpConfig"
-          fi
-        '';
-
-        # Re-linking the same plugin id replaces the registered path, so each
-        # generation points herdr at its own store copy. Without ntfy the
-        # plugin has nothing to do; unlink it.
-        herdrPlugin = lib.hm.dag.entryAfter [ "herdrConfig" ] (
-          if ntfyEnabled then
-            ''
-              run ${pkgs.coreutils}/bin/timeout 15 ${pkgs.herdr}/bin/herdr plugin link ${pluginDir} >/dev/null || true
-            ''
-          else
-            ''
-              run ${pkgs.coreutils}/bin/timeout 15 ${pkgs.herdr}/bin/herdr plugin unlink kleinbem.fleet >/dev/null 2>&1 || true
-            ''
-        );
-
-        # The agent state hooks carry a version stamp that must match the binary,
-        # so reinstall them on every activation (idempotent). Also exports
-        # herdr's agent skill for Claude Code and Antigravity.
-        herdrIntegrations = lib.hm.dag.entryAfter [ "herdrConfig" ] ''
-          run ${pkgs.herdr}/bin/herdr integration install claude
-          run ${pkgs.herdr}/bin/herdr integration install opencode
-          run ${pkgs.herdr}/bin/herdr integration install antigravity-cli
-          run ${pkgs.herdr}/bin/herdr integration install hermes || true
-          run ${pkgs.herdr}/bin/herdr integration install cursor || true
-
-          # Export to a temp file first, so a failed export keeps the old skills.
-          skill=$(${pkgs.coreutils}/bin/mktemp)
-          if ${pkgs.herdr}/bin/herdr --skill >"$skill"; then
-            run ${pkgs.coreutils}/bin/install -Dm644 "$skill" "${config.home.homeDirectory}/.gemini/config/skills/herdr/SKILL.md"
-            run ${pkgs.coreutils}/bin/install -Dm644 "$skill" "${config.home.homeDirectory}/.claude/skills/herdr/SKILL.md"
-          else
-            warnEcho "herdr --skill failed; keeping the old skill files"
-          fi
-          rm -f "$skill"
-        '';
+      xdg.desktopEntries.herdr = {
+        name = "Herdr";
+        genericName = "AI Coding Agent Multiplexer";
+        comment = "Terminal workspace manager for AI coding agents";
+        exec = "${lib.getExe pkgs.ghostty} -e ${lib.getExe pkgs.herdr}";
+        icon = "utilities-terminal";
+        terminal = false;
+        categories = [
+          "Development"
+          "Utility"
+        ];
       };
-    };
+    })
 
-    xdg.desktopEntries.herdr = {
-      name = "Herdr";
-      genericName = "AI Coding Agent Multiplexer";
-      comment = "Terminal workspace manager for AI coding agents";
-      exec = "ghostty -e herdr";
-      icon = "utilities-terminal";
-      terminal = false;
-      categories = [
-        "Development"
-        "Utility"
-      ];
-    };
-  };
+    # Re-linking the same plugin id replaces the registered path, so each
+    # generation points herdr at its own store copy. Kept outside cfg.enable so
+    # disabling Herdr also unregisters the persistent kleinbem.fleet plugin.
+    {
+      home.activation.herdrPlugin =
+        lib.hm.dag.entryAfter (if cfg.enable then [ "herdrConfig" ] else [ "writeBoundary" ])
+          (
+            if cfg.enable && ntfyEnabled then
+              ''
+                run ${pkgs.coreutils}/bin/timeout 15 ${pkgs.herdr}/bin/herdr plugin link ${pluginDir} >/dev/null || true
+              ''
+            else if cfg.enable then
+              ''
+                run ${pkgs.coreutils}/bin/timeout 15 ${pkgs.herdr}/bin/herdr plugin unlink kleinbem.fleet >/dev/null 2>&1 || true
+              ''
+            else
+              ''
+                pluginsJson="${config.xdg.configHome}/herdr/plugins.json"
+                if [ -f "$pluginsJson" ] && ${pkgs.gnugrep}/bin/grep -q '"kleinbem\.fleet"' "$pluginsJson"; then
+                  if command -v herdr >/dev/null 2>&1; then
+                    run ${pkgs.coreutils}/bin/timeout 15 herdr plugin unlink kleinbem.fleet >/dev/null 2>&1 || true
+                  elif [ -z "''${DRY_RUN:-}" ]; then
+                    tmpPlugins=$(${pkgs.coreutils}/bin/mktemp)
+                    if ${pkgs.jq}/bin/jq 'if type == "array" then map(select(.id != "kleinbem.fleet")) else del(."kleinbem.fleet") end' "$pluginsJson" > "$tmpPlugins"; then
+                      ${pkgs.coreutils}/bin/mv -f "$tmpPlugins" "$pluginsJson"
+                    else
+                      ${pkgs.coreutils}/bin/rm -f "$tmpPlugins"
+                    fi
+                  fi
+                fi
+              ''
+          );
+    }
+  ];
 }
