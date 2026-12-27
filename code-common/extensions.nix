@@ -17,7 +17,6 @@ in
     mkt.tamasfe.even-better-toml
 
     # --- Coding & Git ---
-    mkt.waderyan.gitblame
     mkt.visualjj.visualjj
     mkt.ms-python.python
 
@@ -38,9 +37,12 @@ in
     pkgs.vscode-extensions.anthropic.claude-code
   ];
 
-  # VS Code & Antigravity specific (copilot-chat needs a pin for compat)
+  # VS Code & Antigravity specific (copilot-chat needs a pin for compat;
+  # waderyan.gitblame only ships 14.0.0 which requires a newer VS Code engine
+  # than Cursor and Windsurf support)
   vscodeExtra = [
     mkt.github.copilot-chat
+    mkt.waderyan.gitblame
   ];
 
   # Cursor-specific overrides

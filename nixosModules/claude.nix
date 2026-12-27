@@ -1,16 +1,18 @@
-{
+{ presetInputs }:
+args@{
   config,
   lib,
   pkgs,
-  inputs,
   ...
 }:
 
 let
   cfg = config.my.desktop.claude;
+  consumerInputs = args.inputs or (config._module.args.inputs or { });
+  claudeForLinux = consumerInputs.claude-for-linux or presetInputs.claude-for-linux;
 
   claude-heytcass =
-    inputs.claude-for-linux.packages.${pkgs.stdenv.hostPlatform.system}.claude-desktop.overrideAttrs
+    claudeForLinux.packages.${pkgs.stdenv.hostPlatform.system}.claude-desktop.overrideAttrs
       (oldAttrs: {
         nativeBuildInputs = (oldAttrs.nativeBuildInputs or [ ]) ++ [
           pkgs.asar
