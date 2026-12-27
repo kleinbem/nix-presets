@@ -18,7 +18,7 @@ flowchart LR
 |---|---|---|
 | `flake.nix` | Registers and exports every NixOS and Home-Manager preset module, overlay, and check. | `flake.nix` |
 | `containers/` | Reusable NixOS container presets (`my.containers.<name>`) built over `nix-gantry` helpers in `lib/`. | `containers/`, `lib/` |
-| `nixosModules/`, `code-common/`, `nixpak/`, `atlas/` | Shared host/editor/sandbox/Atlas preset building blocks. | `nixosModules/`, `code-common/`, `nixpak/`, `atlas/` |
+| `nixosModules/`, `code-common/`, `nixpak/`, `atlas/` | Shared host/editor/sandbox/Atlas preset building blocks (including modular `nixosModules/backup-engine/{default,options,dump}.nix`). | `nixosModules/backup-engine/default.nix`, `code-common/`, `nixpak/`, `atlas/` |
 | `desktop.nix`, `dx.nix`, `terminal.nix`, `vcs.nix`, `mcp.nix`, `opencode.nix`, `herdr.nix`, `attic-push.nix` | Cross-cutting desktop and developer presets. | `desktop.nix`, `vcs.nix`, `terminal.nix` |
 | `checks/`, `scripts/` | Evaluation checks and maintenance scripts. | `checks/`, `scripts/` |
 
