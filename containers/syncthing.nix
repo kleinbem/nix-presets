@@ -7,6 +7,7 @@
 let
   cfg = config.my.containers.syncthing;
   inherit (self.lib) mkContainer;
+  hasGuiPassword = cfg.guiPasswordFile != null;
 in
 {
   options.my.containers.syncthing = {
@@ -32,7 +33,17 @@ in
       # str, not path: a path value would copy the secret into the store.
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "Path to a file containing secrets for Syncthing (e.g. STGUIADDRESS).";
+      description = "Path to a file containing environment secrets for Syncthing (e.g. STGUIADDRESS).";
+    };
+    guiPasswordFile = lib.mkOption {
+      # str, not path: a path value would copy the secret into the store.
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        Host path to a file containing the plaintext GUI password for Syncthing.
+        Loaded into syncthing-init via systemd LoadCredential. When null, the GUI
+        binds to 127.0.0.1:8384 and TCP 8384 stays closed on the firewall.
+      '';
     };
     vaults = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
@@ -58,10 +69,14 @@ in
         group = "users";
         dataDir = "/home/${cfg.user}"; # Use home as base for dynamic vaults
         configDir = "/home/${cfg.user}/.config/syncthing";
-        guiAddress = "0.0.0.0:8384";
+        guiAddress = if hasGuiPassword then "0.0.0.0:8384" else "127.0.0.1:8384";
+        guiPasswordFile = lib.mkIf hasGuiPassword "/run/credentials/syncthing-init.service/gui_password";
         overrideDevices = false;
         overrideFolders = false;
-        settings.gui.insecureSkipHostcheck = true;
+        settings.gui = {
+          insecureSkipHostcheck = true;
+          user = lib.mkIf hasGuiPassword cfg.user;
+        };
       };
 
       # Load secrets if provided
@@ -69,12 +84,14 @@ in
         cfg.secretsFile != null
       ) "/run/secrets/syncthing.env";
 
-      # Open firewall for Syncthing
+      # Deliver the root-only host secret to syncthing-init (which runs as cfg.user).
+      systemd.services.syncthing-init.serviceConfig.LoadCredential = lib.mkIf hasGuiPassword [
+        "gui_password:/run/secrets/syncthing-gui-password"
+      ];
+
+      # Open firewall for Syncthing (GUI port 8384 only when GUI auth is configured)
       networking.firewall = {
-        allowedTCPPorts = [
-          8384
-          22000
-        ];
+        allowedTCPPorts = lib.optional hasGuiPassword 8384 ++ [ 22000 ];
         allowedUDPPorts = [
           22000
           21027
@@ -100,6 +117,12 @@ in
         "/home/${cfg.user}/.config/syncthing" = {
           hostPath = cfg.hostDataDir;
           isReadOnly = false;
+        };
+      }
+      // lib.optionalAttrs hasGuiPassword {
+        "/run/secrets/syncthing-gui-password" = {
+          hostPath = cfg.guiPasswordFile;
+          isReadOnly = true;
         };
       };
   });
