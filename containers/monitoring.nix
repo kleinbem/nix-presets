@@ -190,9 +190,9 @@ in
                   enabled = true;
                   name = "Authentik";
                   client_id = cfg.grafanaOidc.clientId;
-                  # Grafana reads the bind-mounted file at startup, so the
-                  # secret stays out of the Nix store.
-                  client_secret = "$__file{${grafanaOidcClientSecretPath}}";
+                  # Grafana reads the secret via systemd LoadCredential so the
+                  # host bind mount can stay 0400 root:root and out of the store.
+                  client_secret = "$__file{/run/credentials/grafana.service/grafana-oidc-client-secret}";
                   scopes = "openid email profile";
                   auth_url = "https://auth.kleinbem.dev/application/o/authorize/";
                   token_url = "https://auth.kleinbem.dev/application/o/token/";
@@ -464,7 +464,17 @@ in
 
           systemd.services = {
             # Required: without it Grafana would run with an empty secret_key.
-            grafana.serviceConfig.EnvironmentFile = "/run/secrets/grafana.env";
+            grafana.serviceConfig = {
+              EnvironmentFile = "/run/secrets/grafana.env";
+              LoadCredential =
+                lib.optionals (cfg.grafanaOidc.enable && cfg.grafanaOidc.clientSecretFile != null)
+                  [
+                    "grafana-oidc-client-secret:${grafanaOidcClientSecretPath}"
+                  ];
+              ExecStartPre = [
+                "+${pkgs.coreutils}/bin/chown -R grafana:grafana /var/lib/grafana"
+              ];
+            };
 
             vmalert = {
               description = "vmalert service";
@@ -490,12 +500,6 @@ in
                   "+${pkgs.coreutils}/bin/chown -R victoriametrics:victoriametrics /var/lib/victoria-metrics"
                 ];
               };
-            };
-
-            grafana = {
-              serviceConfig.ExecStartPre = [
-                "+${pkgs.coreutils}/bin/chown -R grafana:grafana /var/lib/grafana"
-              ];
             };
           };
 

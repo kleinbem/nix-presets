@@ -233,21 +233,29 @@ pkgs.testers.runNixOSTest {
         machine.fail("grep 'bulk-primary: no successful' /var/log/backup-notify")
 
     with subtest("external heartbeat pings"):
-        # success pings (trailing newline in the key file must be stripped)
-        machine.succeed("grep -x '/test-ping-key/machine-backup secure' /var/log/hc-pings")
+        # secure ran before bulk-primary had any .last-success, so it suppressed
+        # its ping; once bulk-primary finished, every required job was fresh and
+        # the success ping fired (trailing newline in the key file stripped).
+        machine.fail("grep -x '/test-ping-key/machine-backup secure' /var/log/hc-pings")
         machine.succeed("grep -x '/test-ping-key/machine-backup bulk-primary' /var/log/hc-pings")
         # failure → /fail from the OnFailure unit; never a success ping
         machine.wait_until_succeeds("grep -x '/test-ping-key/machine-backup/fail bulk-flaky' /var/log/hc-pings")
         machine.fail("grep -x '/test-ping-key/machine-backup bulk-flaky' /var/log/hc-pings")
         # one shared check: another job's success doesn't report recovery while bulk-flaky is failed
         # (secure, not bulk-primary: later subtests count restic snapshots)
-        ok = "grep -c -x '/test-ping-key/machine-backup secure' /var/log/hc-pings"
-        n = machine.succeed(ok).strip()
+        ok = "grep -c -x '/test-ping-key/machine-backup secure' /var/log/hc-pings || true"
+        n = int(machine.succeed(ok).strip())
         machine.succeed("systemctl start backup-secure.service")
         machine.succeed(f"test $({ok}) = {n}")
         machine.succeed("rm /var/lib/backup/bulk-flaky.hb-failed")
+        # a stale required job also suppresses the shared success ping
+        machine.succeed("touch -d '72 hours ago' /var/lib/backup/bulk-primary.last-success")
         machine.succeed("systemctl start backup-secure.service")
-        machine.succeed(f"test $({ok}) = {int(n) + 1}")
+        machine.succeed(f"test $({ok}) = {n}")
+        # once all required jobs are fresh again, the success ping resumes
+        machine.succeed("touch /var/lib/backup/bulk-primary.last-success")
+        machine.succeed("systemctl start backup-secure.service")
+        machine.succeed(f"test $({ok}) = {n + 1}")
 
     with subtest("a failed dump or missing path leaves the other items in the bundle"):
         machine.succeed("rm -r /var/lib/backup/secure.last-success /srv/extra && sleep 1 && touch /run/break-dumps")

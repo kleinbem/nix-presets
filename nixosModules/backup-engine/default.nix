@@ -61,6 +61,12 @@ let
   jobs =
     lib.optional hasSecure "secure"
     ++ lib.optionals hasBulk (map (d: "bulk-${d}") (lib.attrNames bulkDests));
+  requiredJobs =
+    lib.optional hasSecure "secure"
+    ++ lib.optionals hasBulk (
+      map (d: "bulk-${d}") (lib.attrNames (lib.filterAttrs (_: d: d.required) bulkDests))
+    );
+  maxFreshSec = cfg.freshness.maxAgeHours * 3600;
 
   # Dead-man's switch: every job pings one check, <baseUrl>/<key>/<host>-backup,
   # on success and .../fail from the OnFailure unit; the body names the job for
@@ -92,6 +98,20 @@ let
       # Only jobs this host still runs: a removed job's marker never clears.
       for j in ${lib.concatStringsSep " " jobs}; do
         [ -e "${stateDir}/$j.hb-failed" ] && { echo "heartbeat: $j still failed, no success ping" >&2; exit 0; }
+      done
+      # Require every required job to have a fresh .last-success marker so one
+      # healthy job cannot hide another required job that stopped running.
+      now=$(${pkgs.coreutils}/bin/date +%s)
+      for j in ${lib.concatStringsSep " " requiredJobs}; do
+        if [ ! -f "${stateDir}/$j.last-success" ]; then
+          echo "heartbeat: required job $j has no recorded success yet, no success ping" >&2
+          exit 0
+        fi
+        mtime=$(${pkgs.coreutils}/bin/stat -c %Y "${stateDir}/$j.last-success" 2>/dev/null || echo 0)
+        if [ $((now - mtime)) -gt ${toString maxFreshSec} ]; then
+          echo "heartbeat: required job $j last succeeded $((now - mtime))s ago (>${toString maxFreshSec}s), no success ping" >&2
+          exit 0
+        fi
       done
     fi
     key=$(${pkgs.coreutils}/bin/tr -d '[:space:]' < ${esc (toString hb.pingKeyFile)} 2>/dev/null) || exit 0
