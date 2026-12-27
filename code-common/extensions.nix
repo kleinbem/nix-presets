@@ -39,7 +39,7 @@ in
 
   # VS Code & Antigravity specific (copilot-chat needs a pin for compat;
   # waderyan.gitblame only ships 14.0.0 which requires a newer VS Code engine
-  # than Cursor and Windsurf support)
+  # than Cursor and Windsurf support; no-link: waiting on Cursor/Windsurf VS Code rebase)
   vscodeExtra = [
     mkt.github.copilot-chat
     mkt.waderyan.gitblame
