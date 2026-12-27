@@ -14,6 +14,7 @@ let
 
   hasRelay = cfg.relaySecretFile != null;
   hasAdmin = cfg.adminPasswordFile != null;
+  hasAcme = cfg.acmeCloudflareTokenFile != null;
   hasAccounts = cfg.accounts != { };
 
   # Account secrets reach the container as bind mounts, then the service via
@@ -83,6 +84,15 @@ in
         configured (you then rely on an account created out-of-band).
       '';
     };
+    acmeCloudflareTokenFile = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        Host path to a file holding a Cloudflare API token (Zone:Read + DNS:Edit)
+        for ACME DNS-01 TLS certificates on `mail.<domain>`. Bind-mounted in and
+        loaded via systemd LoadCredential. null keeps Stalwart's self-signed cert.
+      '';
+    };
     accounts = lib.mkOption {
       default = { };
       description = ''
@@ -150,11 +160,14 @@ in
             # start (it's a data-compat marker, like system.stateVersion).
             stateVersion = "26.05";
 
-            # Human fallback administrator, loaded via LoadCredential and
-            # referenced by macro (`authentication.fallback-admin` in 0.15).
+            # Human fallback administrator and optional ACME DNS-01 token, loaded
+            # via LoadCredential and referenced by %{file:...}% macros.
             credentials =
               lib.optionalAttrs hasAdmin {
                 admin_secret = "/run/secrets/stalwart-admin-secret";
+              }
+              // lib.optionalAttrs hasAcme {
+                acme_cloudflare_token = "/run/secrets/stalwart-acme-cloudflare-token";
               }
               // forAccountFiles (
                 name: kind: _:
@@ -164,10 +177,9 @@ in
             settings = {
               server.hostname = "mail.${cfg.domain}";
 
-              # Plaintext-capable on the trusted cbr0 bridge; STARTTLS offered
-              # opportunistically with Stalwart's self-signed cert. TODO: wire
-              # a real cert (fleet step-ca / ACME) before any non-bridge
-              # exposure.
+              # STARTTLS on 25/587/143 plus implicit TLS IMAPS on 993; uses the
+              # ACME DNS-01 certificate when acmeCloudflareTokenFile is set, or
+              # Stalwart's self-signed fallback otherwise.
               server.listener = {
                 smtp = {
                   bind = [ "[::]:25" ];
@@ -180,6 +192,11 @@ in
                 imap = {
                   bind = [ "[::]:143" ];
                   protocol = "imap";
+                };
+                imaptls = {
+                  bind = [ "[::]:993" ];
+                  protocol = "imap";
+                  tls.implicit = true;
                 };
                 # HTTP surface: JMAP + the webadmin UI (module wires
                 # webadmin.resource automatically when an http listener
@@ -204,6 +221,17 @@ in
               authentication.fallback-admin = lib.mkIf hasAdmin {
                 user = "admin";
                 secret = "%{file:/run/credentials/stalwart.service/admin_secret}%";
+              };
+            }
+            // lib.optionalAttrs hasAcme {
+              acme.letsencrypt = {
+                directory = "https://acme-v02.api.letsencrypt.org/directory";
+                contact = [ "mailto:postmaster@${cfg.domain}" ];
+                challenge = "dns-01";
+                provider = "cloudflare";
+                secret = "%{file:/run/credentials/stalwart.service/acme_cloudflare_token}%";
+                domains = [ "mail.${cfg.domain}" ];
+                default = true;
               };
             }
             // lib.optionalAttrs hasAccounts {
@@ -262,6 +290,7 @@ in
             25
             143
             587
+            993
             8080
           ];
         };
@@ -275,6 +304,12 @@ in
         // lib.optionalAttrs hasAdmin {
           "/run/secrets/stalwart-admin-secret" = {
             hostPath = cfg.adminPasswordFile;
+            isReadOnly = true;
+          };
+        }
+        // lib.optionalAttrs hasAcme {
+          "/run/secrets/stalwart-acme-cloudflare-token" = {
+            hostPath = cfg.acmeCloudflareTokenFile;
             isReadOnly = true;
           };
         }

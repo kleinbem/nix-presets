@@ -37,6 +37,16 @@ in
         verifyMailCert, this must match a name in the server's certificate.
       '';
     };
+    mailHostIp = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      example = "10.85.47.14";
+      description = ''
+        Optional IP address to map `mailHost` to in the container's `/etc/hosts`.
+        Use when `mailHost` is a hostname for TLS verification that should stay
+        on the local bridge instead of resolving through public DNS.
+      '';
+    };
     mailDomain = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -115,6 +125,9 @@ in
             };
           };
 
+          networking.hosts = lib.mkIf (cfg.mailHostIp != null) {
+            ${cfg.mailHostIp} = [ cfg.mailHost ];
+          };
           networking.firewall.allowedTCPPorts = [ 80 ];
         };
 
