@@ -58,6 +58,10 @@
       url = "github:kleinbem-dev/attic-ui";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    claude-for-linux = {
+      url = "github:heytcass/claude-desktop-linux-flake";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -355,7 +359,7 @@
               loki = import ./containers/loki.nix { inherit self; };
               crowdsec = import ./containers/crowdsec.nix { inherit self; };
               netdata = import ./containers/netdata.nix { inherit self; };
-              claude = import ./nixosModules/claude.nix;
+              claude = import ./nixosModules/claude.nix { presetInputs = inputs; };
               bottles = import ./nixosModules/bottles.nix;
               photo-frame = ./nixosModules/photo-frame;
               sandboxed-apps = import ./nixosModules/sandboxed-apps.nix { inherit inputs; };
