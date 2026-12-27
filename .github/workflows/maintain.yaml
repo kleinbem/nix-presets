@@ -10,7 +10,7 @@ permissions: {}
 
 jobs:
   maintain:
-    uses: kleinbem/actions/.github/workflows/maintain-flake.yaml@f5247b1f4cfc750c0379c92b2c60abf1ef8902af # v1.11.0
+    uses: kleinbem/actions/.github/workflows/maintain-flake.yaml@d24fe938b1d979a618351be4173beb8294d8578d # v1.13.0
     with:
       nix-path: nixpkgs=channel:nixos-unstable
       # Not `nix flake check --no-build`: it evaluates every module-* check (a
