@@ -100,9 +100,8 @@ in
   };
 
   # Declaratively ensure user directories exist via systemd tmpfiles rules
+  # Not the rclone mount points: tmpfiles would stat a live mount and hang offline.
   systemd.user.tmpfiles.rules = [
-    "d %h/GoogleDrive 0755 - - -"
-    "d %h/OneDrive 0755 - - -"
     "d %h/.config/cursor/data 0755 - - -"
     "d %h/.config/cursor/extensions 0755 - - -"
     "d %h/.config/windsurf/data 0755 - - -"
