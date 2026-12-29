@@ -11,14 +11,14 @@
 
 buildPythonPackage {
   pname = "freecad-mcp";
-  version = "0.1.34";
+  version = "0.1.35";
   pyproject = true;
 
   src = fetchFromGitHub {
     owner = "neka-nat";
     repo = "freecad-mcp";
-    rev = "987dfb4b929535db18e69bd5b714b905e94e9af4";
-    hash = "sha256-RJJInHKSI51FNOGs2eSieiq6eg8vPu4plpSm+ARFcl4=";
+    rev = "771b7f10184c67bca6d1b1fad293408f0260dec7";
+    hash = "sha256-A2iSA6ZX8TKNAX3M+8l+W3u3FtZxNnJGlhY5AxRx9us=";
   };
 
   build-system = [ hatchling ];
