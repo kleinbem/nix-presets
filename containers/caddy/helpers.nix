@@ -61,6 +61,21 @@ in
       '') (node.extraRoutes or { })
     );
 
+  # Extra path routes proxying to another upstream (e.g. same-origin Foyer
+  # attention feeds like `extraProxyRoutes."/feed/envoi.json" = { upstream = "http://10.0.0.5:8494"; rewrite = "/api/v1/attention.json"; };`).
+  # Kept separate from `extraRoutes` because zero-trust.nix reads `extraRoutes`
+  # values as integer ports on the node's own IP.
+  mkExtraProxyRoutes =
+    node:
+    lib.concatStrings (
+      lib.mapAttrsToList (path: spec: ''
+        handle ${path} {
+          ${lib.optionalString (spec ? rewrite) "rewrite * ${spec.rewrite}"}
+          reverse_proxy ${spec.upstream}
+        }
+      '') (node.extraProxyRoutes or { })
+    );
+
   # Generates the maintenance page HTML
   mkMaintPage = name: ''
     respond "<h1>System Maintenance</h1><p>${name} is offline.</p>" 503 {
@@ -171,7 +186,7 @@ in
             if isDown then
               helpers.mkMaintPage name
             else if spaBlock != null then
-              helpers.mkExtraRoutes node + spaBlock
+              helpers.mkExtraRoutes node + helpers.mkExtraProxyRoutes node + spaBlock
             else
               let
                 t = helpers.mkTransport node;
@@ -209,6 +224,7 @@ in
                 '';
               in
               helpers.mkExtraRoutes node
+              + helpers.mkExtraProxyRoutes node
               + (
                 if !(node.auth or false) then
                   reverseProxyBlock
